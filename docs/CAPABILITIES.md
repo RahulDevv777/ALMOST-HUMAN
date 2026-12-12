@@ -77,7 +77,8 @@ the owner. Do not claim more than the status says.
 
 ## 11. The dashboard and the app
 - Mac window: Home, Activity, Brains, Voice, Connections, You, Permissions, Phone; menu-bar menu; orb overlay with type bar.
-- Online/Offline switch, brain line, voice ID setup, "Meet your assistant" first-run sheet.
+- Online/Offline switch, brain line, voice ID setup, a seven-step setup guide on first open (what it does, name,
+  key, permissions, connections, how to talk), opened again from "Setup guide" in the sidebar (built, not yet tried by a new user).
 
 ## 12. Safety rules (never change without the owner)
 - Model output is a suggestion; deterministic code decides. Asks before sending email, deleting, paying, overwriting.

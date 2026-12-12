@@ -398,7 +398,7 @@ struct PermissionsView: View {
             row("Microphone", "So Almost Human can hear you.", ok: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, pane: "Privacy_Microphone") {
                 AVCaptureDevice.requestAccess(for: .audio) { _ in }
             }
-            row("Speech Recognition", "Only for hearing \"Hey Almost Human\".", ok: SFSpeechRecognizer.authorizationStatus() == .authorized, pane: "Privacy_SpeechRecognition") {
+            row("Speech Recognition", "Only for hearing \"Hey \(Called.current)\".", ok: SFSpeechRecognizer.authorizationStatus() == .authorized, pane: "Privacy_SpeechRecognition") {
                 SFSpeechRecognizer.requestAuthorization { _ in }
             }
             row("Screen Recording", "So Almost Human can see your screen when you ask.", ok: CGPreflightScreenCaptureAccess(), pane: "Privacy_ScreenCapture") {
@@ -416,12 +416,30 @@ struct PermissionsView: View {
             row("Contacts", "So Almost Human can find who to message.", ok: CNContactStore.authorizationStatus(for: .contacts) == .authorized, pane: "Privacy_Contacts") {
                 CNContactStore().requestAccess(for: .contacts) { _, _ in }
             }
-            Text("Notes, Mail and Messages ask the first time Almost Human uses them (Automation).").font(.caption).foregroundStyle(.secondary)
-            Text("After turning on Screen Recording or Accessibility, quit and reopen Almost Human.").font(.caption).foregroundStyle(.secondary)
+            Section("Apps it can work with (optional)") {
+                AppPermission(name: "Notes", id: "com.apple.Notes")
+                AppPermission(name: "Mail", id: "com.apple.mail")
+                AppPermission(name: "Messages", id: "com.apple.MobileSMS")
+                AppPermission(name: "Safari", id: "com.apple.Safari")
+            }
+            HStack {
+                Text("Screen Recording and Accessibility start working after a restart. macOS may ask about Screen Recording again now and then.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Restart Almost Human") { relaunch() }
+            }
         }
         .formStyle(.grouped)
         .id(tick)
         .onReceive(timer) { _ in tick += 1 }
+    }
+
+    private func relaunch() {
+        let again = NSWorkspace.OpenConfiguration()
+        again.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: again) { _, error in
+            if error == nil { DispatchQueue.main.async { NSApp.terminate(nil) } }
+        }
     }
 
     private func row(_ name: String, _ why: String, ok: Bool, pane: String, ask: @escaping () -> Void) -> some View {
@@ -475,5 +493,49 @@ struct VoiceIDSection: View {
             }
             if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
         }
+    }
+}
+
+/// Permission to work with one Apple app. macOS can only be asked while that app is running, so it is opened first.
+struct AppPermission: View {
+    let name: String, id: String
+    @State private var allowed = false
+
+    var body: some View {
+        HStack {
+            Image(systemName: allowed ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(allowed ? .green : .orange)
+            Text(name)
+            Spacer()
+            if !allowed { Button("Allow") { Task { await ask() } } }
+        }
+        // Only a running app can be checked, so a yes once seen is remembered for when it is closed.
+        .task {
+            let now = await Self.status(id, ask: false)
+            if now != OSStatus(procNotFound) { UserDefaults.standard.set(now == noErr, forKey: "automation." + id) }
+            allowed = UserDefaults.standard.bool(forKey: "automation." + id)
+        }
+    }
+
+    private func ask() async {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            let quiet = NSWorkspace.OpenConfiguration()
+            quiet.activates = false
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: quiet)
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let answer = await Self.status(id, ask: true)
+        allowed = answer == noErr
+        UserDefaults.standard.set(allowed, forKey: "automation." + id)
+        // Said no before: macOS will not ask twice, so show where the switch is.
+        if answer == OSStatus(errAEEventNotPermitted) {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+        }
+    }
+
+    private static func status(_ id: String, ask: Bool) async -> OSStatus {
+        await Task.detached {
+            let target = NSAppleEventDescriptor(bundleIdentifier: id)
+            return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, ask)
+        }.value
     }
 }

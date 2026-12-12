@@ -52,6 +52,11 @@ Tap **Right Shift**, say what you need, and Almost Human does it, then tells you
 
 **Requirements:** macOS 14 or later, Apple Silicon recommended, a microphone.
 
+## First open
+
+The dashboard walks you through setup: what it can do, naming your assistant, adding an AI key, the macOS
+permissions, connecting services, and how to talk to it. Open it again any time from **Setup guide** in the sidebar.
+
 ## Build from source
 
 The app is signed with your own certificate, so macOS keeps its permissions between builds. Make one once: open

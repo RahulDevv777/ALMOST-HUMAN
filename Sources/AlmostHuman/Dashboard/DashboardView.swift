@@ -33,19 +33,30 @@ struct DashboardView: View {
     @ObservedObject var model: AppModel
     @AppStorage("dashboard.page") private var saved = DashPage.home.rawValue
     @AppStorage("dashboard.section") private var section = DashPage.brains.rawValue
+    @AppStorage("guide.open") private var guiding = false
+    @AppStorage("guide.done") private var guideDone = false
     private var page: DashPage { DashPage(rawValue: saved) ?? .home }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(Dash.line).frame(width: 1)
-            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if guiding {
+                GuideView(model: model) { guideDone = true; guiding = false }
+            } else {
+                HStack(spacing: 0) {
+                    sidebar
+                    Rectangle().fill(Dash.line).frame(width: 1)
+                    detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .frame(minWidth: 860, minHeight: 560)
         .background(Dash.paper)
         .tint(Dash.ink)
-        .sheet(isPresented: Binding(get: { !model.config.persona.introduced }, set: { _ in })) { WelcomeSheet(model: model).interactiveDismissDisabled() }
-        .onAppear(perform: settle)
+        .onAppear {
+            // A new user: the guide, until it is finished or skipped.
+            if !model.config.persona.introduced, !guideDone { guiding = true }
+            settle()
+        }
         .onChange(of: saved) { _, _ in settle() }
     }
 
@@ -64,6 +75,12 @@ struct DashboardView: View {
             .accessibilityElement(children: .combine)
             ForEach(Array(DashPage.sidebar.enumerated()), id: \.element.id) { i, p in item(p, key: i + 1) }
             Spacer()
+            Button { guiding = true } label: {
+                Label("Setup guide", systemImage: "questionmark.circle")
+                    .font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             item(.settings, key: 4)
                 .padding(.bottom, 16)
         }

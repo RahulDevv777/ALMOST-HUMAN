@@ -124,8 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 corner.orderFrontRegardless()
             }
         }
-        // First run: ask for the microphone and point to Settings if there is no key yet.
-        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        // A new user is walked through permissions and keys by the setup guide, so nothing pops up ahead of it.
+        let introduced = m.config.persona.introduced
+        if introduced, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { _ in }
         }
         // Opening Almost Human from Applications or Spotlight shows the dashboard first, at once (not after the Keychain is read).
@@ -138,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // With no key yet, the dashboard moves to Brains so the key can be added.
         Task { @MainActor in
-            if await m.keys.noneSaved(["nvidia", "gemini"]) { self.dashboard?.show(page: .brains) }
+            if introduced, await m.keys.noneSaved(["nvidia", "gemini"]) { self.dashboard?.show(page: .brains) }
         }
     }
 }

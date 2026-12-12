@@ -27,24 +27,3 @@ struct IdentityForm: View {
         .onDisappear { model.applyIdentity() }
     }
 }
-
-/// Shown once, the first time the dashboard opens: name your assistant.
-struct WelcomeSheet: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Meet your assistant").font(.system(size: 26, weight: .bold))
-            Text("Give it a name, choose how it's referred to, and pick the voice you like. All of it can be changed later in Settings.")
-                .foregroundStyle(.secondary)
-            Form { IdentityForm(model: model) }.formStyle(.grouped).frame(height: 260)
-            HStack {
-                Button("Hear the voice") { model.speakSample() }
-                Spacer()
-                Button("Done") { model.finishIntroduction() }.keyboardShortcut(.defaultAction)
-            }
-            if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
-        }
-        .padding(28).frame(width: 520)
-    }
-}
