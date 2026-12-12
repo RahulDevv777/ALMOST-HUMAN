@@ -1,0 +1,222 @@
+import Foundation
+import Testing
+import AlmostHumanCore
+@testable import AlmostHumanMac
+
+/// The mic that listens while she talks: says its one utterance once, then stays quiet.
+final class FakeEar: InterruptEar, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+    private var speak: Bool
+    private(set) var starts = 0, stops = 0
+    var on: Bool { lock.withLock { task != nil } }
+    var broken = false
+    init(speaks: Bool) { speak = speaks }
+
+    func start(_ onChunk: @escaping @Sendable ([Float]) -> Void) async throws {
+        if broken { throw MicError(errorDescription: "no") }
+        lock.withLock {
+            starts += 1
+            let talk = speak; speak = false
+            task = Task {
+                let loud = [Float](repeating: 0.2, count: 1600), quiet = [Float](repeating: 0, count: 1600)
+                var i = 0
+                while !Task.isCancelled {
+                    onChunk(talk && i >= 2 && i < 8 ? loud : quiet)
+                    i += 1
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+    }
+
+    func stop() async { lock.withLock { stops += 1; task?.cancel(); task = nil } }
+}
+
+@MainActor
+private func make(ear: FakeEar, transcripts: [String], brain: FakeBrain, utterances: Int = 1, clip: Duration = .milliseconds(150), on: Bool = true)
+    -> (TurnCoordinator, FakeMic, FakeOut) {
+    let mic = FakeMic(utterances: utterances), out = FakeOut(clip: clip)
+    let c = TurnCoordinator(mic: mic, transcriber: FakeTranscriber(transcripts), speech: SpeechQueue(synth: FakeSynth(), out: out), brain: brain,
+                            detector: { SilenceDetector(endSilence: 0.2, maxNoSpeech: 0.5) },
+                            ear: ear, mayInterrupt: { on })
+    return (c, mic, out)
+}
+
+@MainActor
+private func waitUntil(_ seconds: Double = 10, _ cond: () -> Bool) async {
+    let end = Date().addingTimeInterval(seconds)
+    while !cond(), Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+}
+
+private let long: [TurnEvent] = [.text(String(repeating: "The first board is quiet and cheap. ", count: 12))]
+
+@Test func whatCountsAsCuttingIn() {
+    let said = "The first board is quiet and cheap."
+    for noise in ["", "um", "-", "Japan", "thank you", "the first board is quiet", "(music)", "[BLANK_AUDIO]"] {
+        #expect(Interruption.read(noise, saying: said) == .carryOn, "\(noise)")
+    }
+    for halt in ["stop", "Wait.", "hold on", "Almost Human, stop"] { #expect(Interruption.read(halt, saying: said) == .stop, "\(halt)") }
+    #expect(Interruption.read("compare it with the second one", saying: said) == .words("compare it with the second one"))
+    #expect(Interruption.read("is it cheaper than mine", saying: said) == .words("is it cheaper than mine"))
+}
+
+@MainActor @Test func talkingOverHerStopsTheRestAndIsAnswered() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, _, out) = make(ear: ear, transcripts: ["tell me", "compare it with the second one"], brain: brain, clip: .seconds(2))
+    c.summon()
+    await waitUntil { brain.asked.count == 2 }
+    #expect(brain.asked == ["tell me", "compare it with the second one"])
+    #expect(brain.cutOff.first?.contains("first board") == true)
+    #expect(out.paused >= 1)
+    c.dismiss()
+    await waitUntil { !ear.on }
+    #expect(!ear.on)
+}
+
+@MainActor @Test func noiseOnlyPausesHerAndSheCarriesOn() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, mic, out) = make(ear: ear, transcripts: ["tell me", "Japan"], brain: brain, clip: .milliseconds(400))
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(brain.asked == ["tell me"])
+    #expect(out.paused >= 1 && out.resumed >= 1)
+    #expect(!ear.on)   // off again once she has finished
+    #expect(c.state == .listening)
+}
+
+@MainActor @Test func stopWhileTalkingOverHerJustListens() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, mic, _) = make(ear: ear, transcripts: ["tell me", "stop"], brain: brain, clip: .seconds(2))
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(brain.asked == ["tell me"] && c.state == .listening && !ear.on)
+}
+
+@MainActor @Test func switchedOffTheSecondMicNeverStarts() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, mic, _) = make(ear: ear, transcripts: ["tell me"], brain: brain, on: false)
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(ear.starts == 0)
+}
+
+@MainActor @Test func aSecondMicThatFailsChangesNothing() async {
+    let ear = FakeEar(speaks: false); ear.broken = true
+    let brain = FakeBrain(events: long)
+    let (c, mic, out) = make(ear: ear, transcripts: ["tell me"], brain: brain)
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(!out.played.isEmpty && c.state == .listening)
+}
+
+@MainActor @Test func rightShiftWhileSheSpeaksTurnsBothMicsOff() async {
+    let ear = FakeEar(speaks: false), brain = FakeBrain(events: long)
+    let (c, mic, out) = make(ear: ear, transcripts: ["tell me"], brain: brain, clip: .seconds(5))
+    c.summon()
+    await waitUntil { ear.on && out.isPlaying }
+    c.toggle()
+    await waitUntil { !ear.on }
+    let before = mic.starts
+    try? await Task.sleep(for: .seconds(1))
+    #expect(c.state == .hidden && !ear.on && mic.starts == before)
+}
+
+@MainActor @Test func theSecondMicIsOffWhileSheIsStillThinking() async {
+    let ear = FakeEar(speaks: false), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    let (c, _, _) = make(ear: ear, transcripts: ["do the job"], brain: brain)
+    c.summon()
+    await waitUntil { !brain.asked.isEmpty }
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(ear.starts == 0)
+    c.dismiss()
+}
+
+@MainActor @Test func sheTellsAResultFromHiddenListensOnceAndGoes() async {
+    let ear = FakeEar(speaks: false), brain = FakeBrain(events: [])
+    let (c, mic, out) = make(ear: ear, transcripts: [], brain: brain, utterances: 0)
+    #expect(c.tell("Your research is done. The first board is quiet."))
+    await waitUntil { c.state == .hidden && mic.starts >= 1 }
+    #expect(out.played.joined().contains("first board"))
+    #expect(c.state == .hidden && mic.starts == 1 && !ear.on)
+}
+
+@MainActor @Test func aResultToldCanBeTalkedOver() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("Here is the comparison.")])
+    let (c, _, _) = make(ear: ear, transcripts: ["compare it with the second one"], brain: brain, utterances: 0, clip: .seconds(2))
+    #expect(c.tell("Your research is done. The first board is quiet."))
+    await waitUntil { !brain.asked.isEmpty }
+    #expect(brain.asked == ["compare it with the second one"])
+    c.dismiss()
+}
+
+@MainActor @Test func sheDoesNotTellOverTheOwnerOrHerself() async {
+    let brain = FakeBrain(events: [.text("x")], delay: .seconds(2))
+    let (c, _, _) = make(ear: FakeEar(speaks: false), transcripts: ["hello"], brain: brain)
+    c.summon()
+    await waitUntil { c.state == .thinking }
+    #expect(!c.tell("news"))
+    c.dismiss()
+}
+
+/// A tenth of a second of sound at that loudness.
+private func chunk(_ level: Float) -> [Float] { [Float](repeating: level, count: 1600) }
+
+// BUG-46: levels measured on a Mac with built-in speakers, in a room with a steady noise while she talked.
+@Test func aSteadyRoomNoiseAndLeftoverEchoNeverCountAsCuttingIn() {
+    var detector = CutInDetector()
+    let room: [Float] = [0.017, 0.022, 0.015, 0.030, 0.035, 0.018, 0.012, 0.033, 0.036, 0.020, 0.056, 0.016, 0.024]
+    for i in 0..<600 { #expect(detector.feed(chunk(room[(i * 7 + i / 13) % room.count])) == nil, "chunk \(i)") }
+}
+
+@Test func aVoiceOverThatNoiseIsHeardAndSoIsItsEnd() {
+    var detector = CutInDetector()
+    for i in 0..<40 { _ = detector.feed(chunk(i % 3 == 0 ? 0.030 : 0.020)) }
+    let spoken = (0..<10).compactMap { _ in detector.feed(chunk(0.09)) }
+    #expect(spoken == [.speechStarted])
+    let after = (0..<15).compactMap { _ in detector.feed(chunk(0.022)) }
+    #expect(after == [.utteranceEnded])
+}
+
+@Test func inAQuietRoomAnOrdinaryVoiceIsEnough() {
+    var detector = CutInDetector()
+    for _ in 0..<20 { _ = detector.feed(chunk(0.006)) }
+    #expect((0..<5).compactMap { _ in detector.feed(chunk(0.035)) } == [.speechStarted])
+}
+
+// Told something while resting on screen, she goes back to resting, not to a mic that stays on.
+@MainActor @Test func sheTellsAResultWhileRestingAndRestsAgain() async {
+    let (c, mic, _) = make(ear: FakeEar(speaks: false), transcripts: [], brain: FakeBrain(events: []), utterances: 0)
+    c.summon(); c.rest()
+    #expect(c.tell("Here's what I found."))
+    await waitUntil { mic.starts == 2 && c.state == .idle }
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(c.state == .idle && mic.starts == 2)
+}
+
+// Opening the second mic takes about a second, so a short reply doesn't get one.
+@MainActor @Test func aShortReplyIsNotWorthTheSecondMic() async {
+    let ear = FakeEar(speaks: false), out = FakeOut(clip: .milliseconds(100))
+    let c = TurnCoordinator(mic: FakeMic(utterances: 0), transcriber: FakeTranscriber([]), speech: SpeechQueue(synth: FakeSynth(), out: out),
+                            brain: FakeBrain(events: []), detector: { SilenceDetector(endSilence: 0.2, maxNoSpeech: 0.5) }, ear: ear, leastToInterrupt: 60)
+    #expect(c.tell("Done."))
+    await waitUntil { c.state == .hidden }
+    #expect(ear.starts == 0)
+}
+
+// BUG-46: in a noisy room the ordinary mic never reports silence; a told result must still not keep her open.
+@MainActor @Test func aToldResultFollowedOnlyByNoiseLetsHerGo() async {
+    let mic = FakeMic(utterances: 1)
+    let c = TurnCoordinator(mic: mic, transcriber: FakeTranscriber([""]), speech: SpeechQueue(synth: FakeSynth(), out: FakeOut(clip: .milliseconds(100))),
+                            brain: FakeBrain(events: []), detector: { SilenceDetector(endSilence: 0.2, maxNoSpeech: 5) })
+    #expect(c.tell("Here's what I found."))
+    await waitUntil { c.state == .hidden }
+    #expect(c.state == .hidden && mic.starts == 1)
+}
+
+@Test func soundNotesAreNotWordsForTheOrdinaryEars() {
+    for note in ["*Soul music*", "[MUSIC]", "(coughs)", "*Soul-lap*", " *Rain* "] {
+        #expect(TurnCoordinator.withoutSoundNotes(note).isEmpty)
+    }
+    #expect(TurnCoordinator.withoutSoundNotes("Hello *music* how are you") == "Hello how are you")
+}

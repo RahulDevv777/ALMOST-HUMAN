@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>ai.almosthuman.app</string>
+	<key>CFBundleName</key>
+	<string>Almost Human</string>
+	<key>CFBundleDisplayName</key>
+	<string>Almost Human</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleExecutable</key>
+	<string>AlmostHuman</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Almost Human listens when you call it.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Almost Human listens for "Hey Almost Human" on this Mac.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Almost Human reads your calendar and adds events when you ask.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Almost Human reads your calendar and adds events when you ask.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Almost Human reads and adds reminders when you ask.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Almost Human reads and adds reminders when you ask.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Almost Human looks people up when you ask it to message or email them.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Almost Human opens and controls apps when you ask.</string>
+</dict>
+</plist>

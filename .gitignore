@@ -1,0 +1,24 @@
+.build/
+.swiftpm/
+*.xcodeproj
+DerivedData/
+.DS_Store
+/build/
+/dist/
+.signing-id
+.superpowers/
+.env
+
+# Private working notes: kept on the owner's Mac, not published.
+/BUGS.md
+/CLAUDE.md
+/ROADMAP.md
+/docs/HANDOFF.md
+/docs/ALMOST-HUMAN.md
+/docs/bug-history.md
+/docs/PRD.md
+/docs/PRD-dashboard.md
+/docs/RELEASE_CHECKLIST.md
+/docs/design/
+/docs/superpowers/
+/docs/verification/

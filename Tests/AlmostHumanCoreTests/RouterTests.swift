@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import AlmostHumanCore
+
+@Test func modelRefKeepsColonsInModel() {
+    #expect(ModelRef("ollama:qwen3:4b")?.model == "qwen3:4b")
+    #expect(ModelRef("ollama:qwen3:4b")?.description == "ollama:qwen3:4b")
+    #expect(ModelRef("nocolon") == nil)
+}
+
+final class Clock: @unchecked Sendable {
+    var now = Date(timeIntervalSince1970: 0)
+}
+
+@Test func localModeGoesFirstAndCooldownsMoveBack() async {
+    let clock = Clock()
+    let g = ModelRef("gemini:g")!, n = ModelRef("nvidia:n")!, l = ModelRef("ollama:l")!
+    let r = Router(config: RoutingConfig(main: g, fallbacks: [n], local: l), now: { clock.now })
+    // The local brain is the last backup while online.
+    #expect(await r.candidates(for: .main) == [g, n, l])
+    await r.coolDown(g, seconds: 30)
+    #expect(await r.candidates(for: .main) == [n, l, g])
+    clock.now = Date(timeIntervalSince1970: 31)
+    #expect(await r.candidates(for: .main) == [g, n, l])
+    // Online, the small background job stays in the cloud: loading the local model on an 8 GB Mac froze it (2026-12-13).
+    #expect(await r.candidates(for: .small) == [g, n, l])
+    // Local mode: only the local brain, never online.
+    await r.update(RoutingConfig(main: g, fallbacks: [n], local: l, localMode: true))
+    #expect(await r.candidates(for: .main) == [l])
+    #expect(await r.candidates(for: .small) == [l])
+    // Local mode with no local brain chosen falls back to the usual order rather than leaving her with nothing.
+    await r.update(RoutingConfig(main: g, fallbacks: [n], local: nil, localMode: true))
+    #expect(await r.candidates(for: .main) == [g, n])
+}
+
+@Test func mainMustPassToolCheck() {
+    let g = ModelRef("gemini:g")!
+    #expect(RoutingConfig(main: g).problems(probes: [g: ProbeResult(streams: true, toolCalls: false, images: true, error: nil)]).count == 1)
+    #expect(RoutingConfig(main: g).problems(probes: [:]).isEmpty)
+    #expect(RoutingConfig().problems(probes: [:]).count == 1)
+}
+
+@Test func probeReadsToolCallAndImage() async {
+    let m = ScriptedModel(steps: [
+        [.success(.toolCall(ToolCall(id: "1", name: "probe_add", arguments: .object(["a": .number(2), "b": .number(3)]))))],
+        [.success(.text("Red."))],
+    ])
+    #expect(await ModelProbe.run(m, model: "x") == ProbeResult(streams: true, toolCalls: true, images: true, error: nil))
+    #expect(m.requests[0].tools.map(\.name) == ["probe_add"])
+    #expect(m.requests[1].messages[0].images.count == 1)
+}
+
+@Test func probeRecordsFailure() async {
+    let m = ScriptedModel(steps: [[.failure(.auth("bad key"))], [.success(.text("blue"))]])
+    let r = await ModelProbe.run(m, model: "x")
+    #expect(!r.toolCalls && !r.images && r.error != nil)
+}
