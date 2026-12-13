@@ -43,14 +43,14 @@ Tap **Right Shift**, say what you need, and Almost Human does it, then tells you
 
 ## Install
 
-1. Download `Almost Human.zip` from the [latest release](../../releases/latest) and unzip it.
+1. Download `Almost-Human.dmg` from the [latest release](../../releases/latest) and open it.
 2. Drag **Almost Human** into Applications.
 3. It is not notarised by Apple, so macOS blocks the first open. Go to **System Settings > Privacy & Security**, scroll
    down and choose **Open Anyway**.
 4. Allow the permissions macOS asks for: Microphone, Speech Recognition, and the apps you want it to use.
 5. Open **Settings > Brains** and paste a key from Google AI Studio, NVIDIA, or another provider.
 
-**Requirements:** macOS 14 or later, Apple Silicon recommended, a microphone.
+**Requirements:** macOS 14 or later, a Mac with Apple Silicon, a microphone.
 
 ## First open
 
