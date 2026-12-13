@@ -18,6 +18,9 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/almost-human-wake.wav Resources/almost-human-sleep.wav "$APP/Contents/Resources/"
 sed "s/__VERSION__/$VERSION/g" Resources/Info.plist > "$APP/Contents/Info.plist"
+# Debug symbols carry this Mac's folder paths, and so the user's name. Strip them, and stop if any are left.
+strip -S "$APP/Contents/MacOS/AlmostHuman"
+if grep -rqaF "$HOME/" "$APP"; then echo "$APP still has paths from $HOME in it. Don't share it."; exit 1; fi
 codesign --force --deep --sign "$SIGN_ID" "$APP"
 # BUG-02 check: macOS must see a certificate here, not a per-build hash.
 codesign -d -r- "$APP" 2>&1 | grep -q "certificate leaf" || { echo "BUG-02: $APP is not signed with a stable certificate."; exit 1; }
