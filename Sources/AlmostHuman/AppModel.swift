@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
     @Published var config: AssistantConfig
     @Published var status: String?
     @Published var probing: String?
+    /// Why no model could be picked after a key was saved.
+    @Published var brainNote = ""
 
     let keys = CachedKeys(KeychainKeyStore())
     let confirmer = OverlayConfirmer()
@@ -1270,11 +1272,26 @@ final class AppModel: ObservableObject {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return }
         try? keys.save(k, for: provider)
+        settleBrain()
         objectWillChange.send()
+    }
+
+    /// Moves the main brain to a service that has a key, when the chosen one has none.
+    func settleBrain() {
+        let before = config.routing
+        config.routing.settle(keyed: Set(["gemini", "nvidia"].filter { keys.key(for: $0) != nil }))
+        if config.routing != before { save() }
+    }
+
+    /// Whether there is anything to think with: a key for the main brain, or the model on this Mac.
+    var hasBrain: Bool {
+        (config.routing.localMode && config.routing.local != nil)
+            || config.routing.main.map { $0.provider == "ollama" || keys.key(for: $0.provider) != nil } == true
     }
 
     func removeKey(for provider: String) {
         try? keys.delete(for: provider)
+        settleBrain()
         objectWillChange.send()
     }
 
@@ -1306,8 +1323,46 @@ final class AppModel: ObservableObject {
         guard !["gemini", "nvidia", "ollama"].contains(id) else { return }
         try? keys.delete(for: id)
         config.providers.removeAll { $0.id == id }
+        config.routing.fallbacks.removeAll { $0.provider == id }
+        if config.routing.main?.provider == id { config.routing.main = nil }
+        settleBrain()
         save()
         objectWillChange.send()
+    }
+
+    /// After a key is saved: find the best model this key can really use. Another service's brain the user chose stays
+    /// as the main one; the new one then becomes the backup.
+    func pickBest(for provider: String) async {
+        let label = config.provider(provider)?.label ?? provider
+        probing = "Finding the best model for \(label)…"
+        brainNote = ""
+        defer { probing = nil }
+        let favourites = RoutingConfig.starters.filter { $0.provider == provider }
+            .flatMap { [$0.main, $0.backup] }.compactMap { $0.flatMap { ModelRef($0)?.model } }
+        let listed = await models(for: provider)
+        let found = await BestModel.choose(BestModel.ranked(listed, favourites: favourites)) { id in
+            guard let c = Clients.make(ModelRef("\(provider):\(id)")!, config: config, keys: keys, transport: transport)
+            else { return ProbeResult(streams: false, toolCalls: false, images: false, error: "no key") }
+            probing = "Trying \(id)…"
+            return await ModelProbe.run(c, model: id)
+        }
+        // The key may have been removed while the models were being tried.
+        guard keys.key(for: provider) != nil else { return }
+        for (id, r) in found.probes { config.probes["\(provider):\(id)"] = r }
+        if found.main == nil {
+            brainNote = "No \(label) model answered. Check that the key is right and still has free use left, then remove it and paste it again."
+        }
+        if let best = found.main.flatMap({ ModelRef("\(provider):\($0)") }) {
+            let second = found.backup.flatMap { ModelRef("\(provider):\($0)") }
+            if config.routing.main == nil || config.routing.main?.provider == provider {
+                config.routing.main = best
+                let others = config.routing.fallbacks.filter { $0.provider != provider }
+                config.routing.fallbacks = others + [second].compactMap { $0 }
+            } else if config.routing.fallbacks.isEmpty {
+                config.routing.fallbacks = [best]
+            }
+        }
+        save()
     }
 
     func models(for provider: String) async -> [String] {

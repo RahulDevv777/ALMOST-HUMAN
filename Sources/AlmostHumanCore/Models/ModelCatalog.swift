@@ -8,6 +8,9 @@ public enum ModelCatalog {
         if p.kind == .gemini {
             req = URLRequest(url: URL(string: base.absoluteString + "/models?pageSize=1000")!)
             if let key { req.setValue(key, forHTTPHeaderField: "x-goog-api-key") }
+        } else if base.host == "api.anthropic.com", let key {
+            req.setValue(key, forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         } else if let key {
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }

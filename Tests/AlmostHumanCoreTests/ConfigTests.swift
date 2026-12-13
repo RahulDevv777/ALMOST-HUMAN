@@ -13,9 +13,9 @@ import Testing
     #expect(try AssistantConfig.load(from: url) == c)
 }
 
-@Test func defaultsPointAtFreeProviders() {
+@Test func defaultsOfferFreeProvidersAndPickNone() {
     let d = AssistantConfig.defaults
-    #expect(d.routing.main == ModelRef("gemini:gemini-flash-latest"))
+    #expect(d.routing.main == nil)
     #expect(d.providers.map(\.id) == ["gemini", "nvidia", "ollama"])
     #expect(d.providers[1].baseURL == URL(string: "https://integrate.api.nvidia.com/v1"))
 }

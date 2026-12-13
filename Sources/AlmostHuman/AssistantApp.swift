@@ -71,6 +71,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opening the app again shows the dashboard, never the empty Settings window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        dashboard?.show()
+        return false
+    }
+
+    /// Once installed, the download's disk is put away, so its "drag to Applications" window stops coming back.
+    private func ejectInstaller() {
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        for v in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? []
+        where v.lastPathComponent.hasPrefix("Almost Human")
+            && FileManager.default.fileExists(atPath: v.appendingPathComponent("Almost Human.app").path) {
+            try? NSWorkspace.shared.unmountAndEjectDevice(at: v)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Never bring back windows from the last run: only the dashboard opens, once, at launch.
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
@@ -137,9 +153,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.windows.filter { $0.title == "Almost Human Settings" }.forEach { $0.close() }
             }
         }
+        // macOS can bring that empty window up again later (reopening the app, a permission box closing): close it then too.
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
+            guard let w = note.object as? NSWindow else { return }
+            MainActor.assumeIsolated { if w.isVisible, w.title == "Almost Human Settings" { w.close() } }
+        }
+        ejectInstaller()
         // With no key yet, the dashboard moves to Brains so the key can be added.
         Task { @MainActor in
-            if introduced, await m.keys.noneSaved(["nvidia", "gemini"]) { self.dashboard?.show(page: .brains) }
+            let none = await m.keys.noneSaved(["nvidia", "gemini"])
+            m.settleBrain()
+            if introduced, none, m.config.routing.main == nil { self.dashboard?.show(page: .brains) }
         }
     }
 }

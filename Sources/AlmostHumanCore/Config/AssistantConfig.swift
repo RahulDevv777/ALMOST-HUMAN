@@ -72,7 +72,7 @@ public struct AssistantConfig: Codable, Sendable, Equatable {
             ProviderConfig(id: "nvidia", kind: .openAICompatible, baseURL: URL(string: "https://integrate.api.nvidia.com/v1"), label: "NVIDIA"),
             ProviderConfig(id: "ollama", kind: .openAICompatible, baseURL: URL(string: "http://127.0.0.1:11434/v1"), label: "Local (Ollama)"),
         ],
-        routing: RoutingConfig(main: ModelRef("gemini:gemini-flash-latest")),
+        routing: RoutingConfig(),
         persona: PersonaSettings(),
         safety: SafetySettings())
 

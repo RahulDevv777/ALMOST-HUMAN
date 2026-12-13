@@ -5,11 +5,13 @@ import AlmostHumanMac
 /// Name, he / she / they, and voice: the owner decides all three, and the name is also what wakes the assistant.
 struct IdentityForm: View {
     @ObservedObject var model: AppModel
+    /// The setup guide passes this, so the voice starts unchosen and has to be picked.
+    var voicePicked: Binding<Bool>? = nil
 
     var body: some View {
         Group {
             TextField("Name", text: Binding(get: { model.config.persona.name }, set: { model.config.persona.name = $0 }),
-                      prompt: Text(Called.fallback))
+                      prompt: Text("Type a name"))
                 .onSubmit { model.applyIdentity() }
             Text("Any name you like. It is also what wakes the assistant: say \"Hey \(model.config.persona.displayName)\".")
                 .font(.caption).foregroundStyle(.secondary)
@@ -17,7 +19,9 @@ struct IdentityForm: View {
                 ForEach(Pronoun.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            Picker("Voice", selection: Binding(get: { model.config.voice.voice }, set: { model.config.voice.voice = $0; model.save() })) {
+            Picker("Voice", selection: Binding(get: { voicePicked?.wrappedValue == false ? "" : model.config.voice.voice },
+                                               set: { model.config.voice.voice = $0; voicePicked?.wrappedValue = true; model.save() })) {
+                if voicePicked?.wrappedValue == false { Text("Choose a voice").tag("") }
                 Section("Feminine voices") { ForEach(VoiceChoice.feminine, id: \.self) { Text(VoiceChoice.title($0)).tag($0) } }
                 Section("Masculine voices") { ForEach(VoiceChoice.masculine, id: \.self) { Text(VoiceChoice.title($0)).tag($0) } }
             }

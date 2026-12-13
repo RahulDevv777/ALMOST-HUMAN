@@ -9,12 +9,16 @@ struct GuideView: View {
     @ObservedObject var model: AppModel
     let done: () -> Void
     @AppStorage("guide.step") private var saved = 0
-    @State private var key: [String: String] = [:]
+    @AppStorage("guide.voicePicked") private var voicePicked = false
 
     private enum Step: CaseIterable { case welcome, abilities, name, brain, permissions, connections, use }
     private var step: Step { Step.allCases[min(max(saved, 0), Step.allCases.count - 1)] }
     private var last: Bool { step == Step.allCases.last }
     private var called: String { model.config.persona.displayName }
+    private var named: Bool { !model.config.persona.name.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// A step that must be done before going on.
+    private var waiting: Bool { (step == .name && !(named && voiced)) || (step == .brain && !model.hasBrain) }
+    private var voiced: Bool { voicePicked || model.config.persona.introduced }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -36,8 +40,7 @@ struct GuideView: View {
                 }
                 .accessibilityHidden(true)
                 Spacer()
-                if !last { Button("Skip guide", action: finish).buttonStyle(.link) }
-                Button(last ? "Open the dashboard" : "Next", action: next).keyboardShortcut(.defaultAction)
+                Button(last ? "Open the dashboard" : "Next", action: next).keyboardShortcut(.defaultAction).disabled(waiting)
             }
             .padding(.horizontal, Dash.pad).padding(.vertical, 16)
         }
@@ -59,9 +62,9 @@ struct GuideView: View {
         switch step {
         case .welcome: ("Welcome to Almost Human", "A voice assistant that lives on your Mac. A few short steps and it is ready.")
         case .abilities: ("What it can do", "Ask in your own words. These are examples, not commands to memorise.")
-        case .name: ("Name your assistant", "The name is also what wakes it. You can change it later in Settings, under Voice.")
-        case .brain: ("Give it a brain", "It needs an AI service to think with. A free Google key is enough to start.")
-        case .permissions: ("Allow what it needs", "macOS asks once, and the answer stays until you turn it off or remove the app. Scroll down for more.")
+        case .name: ("Name your assistant", "Both are needed: a name, which also wakes it, and a voice.")
+        case .brain: ("Give it a brain", "It needs an AI service to think with. One key is enough; Google and NVIDIA have free ones.")
+        case .permissions: ("Allow what it needs", "macOS asks once. Allow everything, then restart so all the marks turn green. Scroll down for more.")
         case .connections: ("Connect your services", "Optional. Connect what you use now, or later in Settings, under Connections.")
         case .use: ("How to use \(called)", "That is everything. Here is how you talk to it.")
         }
@@ -89,20 +92,16 @@ struct GuideView: View {
             ])
         case .name:
             Form {
-                IdentityForm(model: model)
-                Button("Hear the voice") { model.speakSample() }
+                IdentityForm(model: model, voicePicked: voiced ? nil : $voicePicked)
+                Button("Hear the voice") { model.speakSample() }.disabled(!voiced)
                 if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
+                if !(named && voiced) {
+                    Label("Type a name and choose a voice to go on.", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                }
             }
             .formStyle(.grouped)
         case .brain:
-            Form {
-                Section("Paste a key (saved in your Mac's Keychain)") {
-                    keyRow("Google Gemini", id: "gemini", link: "https://aistudio.google.com/apikey")
-                }
-                Text("Press \"Get one\", sign in on that page, create a key, copy it and paste it here. Other services, backups and a model that runs on your Mac, are in Settings, under Brain.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .formStyle(.grouped)
+            Form { BrainSetup(model: model) }.formStyle(.grouped)
         case .permissions: PermissionsView()
         case .connections: ConnectionsTab(model: model).padding(.horizontal, 12)
         case .use:
@@ -135,20 +134,6 @@ struct GuideView: View {
             }
             .frame(maxWidth: 900)
             .padding(.horizontal, Dash.pad).padding(.vertical, 8)
-        }
-    }
-
-    private func keyRow(_ label: String, id: String, link: String) -> some View {
-        HStack {
-            Text(label).frame(width: 170, alignment: .leading)
-            if model.keys.key(for: id) != nil {
-                Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Spacer()
-            } else {
-                SecureField("Paste key", text: Binding(get: { key[id] ?? "" }, set: { key[id] = $0 })).labelsHidden()
-                Button("Save") { model.saveKey(key[id] ?? "", for: id); key[id] = nil }
-                Link("Get one", destination: URL(string: link)!)
-            }
         }
     }
 }

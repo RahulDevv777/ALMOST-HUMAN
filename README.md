@@ -27,7 +27,7 @@ Tap **Right Shift**, say what you need, and Almost Human does it, then tells you
 | **Keep an eye on things** | "Keep an eye on my mail from Priya and call me", or a web page, or a signed-in site. It checks for days, calls you when it happens, and takes it forward. |
 | **Connect services** | Swiggy, Notion, Gmail, Slack and many more, from one screen. Shopping and payment services are look-up only. |
 | **Call you** | Optional: it rings your phone to tell you a result and talk it through. |
-| **Any brain** | Use Google AI Studio, NVIDIA, or any OpenAI-style service with your own key. |
+| **Any brain** | Use your own key from Google, NVIDIA, Groq, OpenAI, Anthropic, OpenRouter, Mistral, xAI, DeepSeek, Together AI, Cerebras or any OpenAI-style service. It picks a model that works; you can change it. |
 | **Yours to name** | Choose its name, how it is referred to (she, he or they) and its voice. The name you choose is also the wake word. |
 | **Only your voice** | Teach it your voice once and it ignores the TV and other people. |
 | **Online or offline** | Switch between a cloud model and a model on your Mac, with one switch or by voice. |
@@ -49,7 +49,7 @@ Tap **Right Shift**, say what you need, and Almost Human does it, then tells you
 3. It is not notarised by Apple, so macOS blocks the first open. Go to **System Settings > Privacy & Security**, scroll
    down and choose **Open Anyway**.
 4. Allow the permissions macOS asks for: Microphone, Speech Recognition, and the apps you want it to use.
-5. Open **Settings > Brains** and paste a key from Google AI Studio, NVIDIA, or another provider.
+5. The setup guide asks for a name, a voice and one AI key. Later, keys and brains are in **Settings > Brain**.
 
 **Requirements:** macOS 14 or later, a Mac with Apple Silicon, a microphone.
 

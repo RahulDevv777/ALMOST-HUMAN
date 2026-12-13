@@ -91,7 +91,7 @@ public struct AgentLoop: Sendable {
             // One model step. A model that fails before saying anything hands over to the next one.
             var text = "", calls: [ToolCall] = []
             while true {
-                guard i < candidates.count else { return failed("No model is ready. Add a key on the Models page.") }
+                guard i < candidates.count else { return failed("No model is ready. Add a key in Settings, under Brain.") }
                 let ref = candidates[i]
                 guard let model = client(ref) else { i += 1; continue }
                 let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: registry.declarations)

@@ -42,7 +42,7 @@ public struct RoutingConfig: Codable, Sendable, Equatable {
 
     /// What's wrong with this setup, in words for the owner. Empty when it's fine.
     public func problems(probes: [ModelRef: ProbeResult]) -> [String] {
-        guard let main else { return ["No main model is set. Pick one on the Models page."] }
+        guard let main else { return ["No main model is set. Pick one in Settings, under Brain."] }
         if let p = probes[main], !p.toolCalls {
             return ["\(main) failed the tool-calling check, so it can't be Almost Human's main brain."]
         }

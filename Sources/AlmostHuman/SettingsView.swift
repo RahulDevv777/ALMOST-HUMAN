@@ -28,31 +28,12 @@ struct SettingsView: View {
 
 struct BrainsTab: View {
     @ObservedObject var model: AppModel
-    @State private var typed: [String: String] = [:]
-    @State private var catalog: [String: [String]] = [:]
-    @State private var newName = ""
-    @State private var newAddress = ""
-    @State private var newKey = ""
-    @State private var addNote = ""
-
-    private static let known: [(name: String, address: String)] = [
-        ("OpenAI", "https://api.openai.com/v1"),
-        ("OpenRouter", "https://openrouter.ai/api/v1"),
-        ("Groq", "https://api.groq.com/openai/v1"),
-        ("Mistral", "https://api.mistral.ai/v1"),
-        ("DeepSeek", "https://api.deepseek.com/v1"),
-        ("Together", "https://api.together.xyz/v1"),
-        ("Anthropic", "https://api.anthropic.com/v1"),
-    ]
-    /// Every brain that needs a key (the Mac's own Ollama does not).
-    private var keyed: [ProviderConfig] { model.config.providers.filter { $0.id != "ollama" } }
-
     var body: some View {
         Form {
             Section("Which brain is in use?") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.config.routing.localMode ? "Offline (on this Mac)" : "Online")
+                        Text(model.config.routing.localMode ? "Offline (on this Mac)" : model.config.routing.main?.description ?? "No brain yet. Add a key below.")
                         Text(model.config.routing.localMode
                              ? "Simpler and slower, but private and works without internet. It can't look at your screen."
                              : "The main brain, with the offline one as the last backup.")
@@ -63,97 +44,9 @@ struct BrainsTab: View {
                 }
                 Text("You can also say \"switch to your local brain\" or \"switch back to online\".").font(.caption).foregroundStyle(.secondary)
             }
-            Section("Keys (kept in your Mac's Keychain)") {
-                ForEach(keyed, id: \.id) { p in
-                    keyRow(p.label, id: p.id, text: Binding(get: { typed[p.id] ?? "" }, set: { typed[p.id] = $0 }), link: Self.link(p.id))
-                }
-            }
-            Section("Add any other brain") {
-                Menu("Pick a service") {
-                    ForEach(Self.known, id: \.name) { k in
-                        Button(k.name) { newName = k.name; newAddress = k.address }
-                    }
-                }
-                TextField("Name", text: $newName)
-                TextField("Address (https://…/v1)", text: $newAddress)
-                SecureField("Paste key", text: $newKey)
-                HStack {
-                    Button("Add") {
-                        if let problem = model.addProvider(name: newName, address: newAddress, key: newKey) { addNote = problem }
-                        else {
-                            let id = String(newName.lowercased().filter { $0.isLetter || $0.isNumber })
-                            addNote = "Added."; newName = ""; newAddress = ""; newKey = ""
-                            Task { catalog[id] = await model.models(for: id) }
-                        }
-                    }
-                    if !addNote.isEmpty { Text(addNote).font(.caption).foregroundStyle(addNote == "Added." ? Color.secondary : Color.red) }
-                }
-                Text("Works with any service that follows the OpenAI style: OpenAI, OpenRouter, Groq, Mistral, DeepSeek, LM Studio, and more.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Which brain Almost Human uses") {
-                modelPicker("Main brain", ref: Binding(get: { model.config.routing.main }, set: { model.config.routing.main = $0; model.save() }))
-                modelPicker("Backup", ref: Binding(get: { model.config.routing.fallbacks.first }, set: {
-                    model.config.routing.fallbacks = $0.map { [$0] } ?? []; model.save()
-                }))
-                if let p = model.probing { Text(p).font(.caption) }
-                ForEach(problems, id: \.self) { Text($0).foregroundStyle(.red).font(.caption) }
-            }
+            BrainSetup(model: model)
         }
         .formStyle(.grouped)
-        .task { for p in keyed.map(\.id) where model.keys.key(for: p) != nil { catalog[p] = await model.models(for: p) } }
-    }
-
-    private var problems: [String] {
-        var probes: [ModelRef: ProbeResult] = [:]
-        for (k, v) in model.config.probes { if let r = ModelRef(k) { probes[r] = v } }
-        return model.config.routing.problems(probes: probes)
-    }
-
-    private func keyRow(_ label: String, id: String, text: Binding<String>, link: String) -> some View {
-        HStack {
-            Text(label).frame(width: 120, alignment: .leading)
-            if let k = model.keys.key(for: id) {
-                Text(KeychainKeyStore.lastFour(k)).foregroundStyle(.secondary)
-                Spacer()
-                Button("Remove") {
-                    if ["gemini", "nvidia"].contains(id) { model.removeKey(for: id) } else { model.removeProvider(id) }
-                    catalog[id] = nil
-                }
-            } else {
-                SecureField("Paste key", text: text)
-                Button("Save") {
-                    model.saveKey(text.wrappedValue, for: id); text.wrappedValue = ""
-                    Task { catalog[id] = await model.models(for: id) }
-                }
-                if let u = URL(string: link) { Link("Get one", destination: u) }
-            }
-        }
-    }
-
-    private static func link(_ id: String) -> String {
-        switch id {
-        case "nvidia": "https://build.nvidia.com"
-        case "gemini": "https://aistudio.google.com/apikey"
-        default: ""
-        }
-    }
-
-    private func modelPicker(_ label: String, ref: Binding<ModelRef?>) -> some View {
-        let options = keyed.map(\.id).flatMap { p in (catalog[p] ?? []).map { ModelRef("\(p):\($0)")! } }
-        let all = Array(Set(options + [ref.wrappedValue].compactMap { $0 })).sorted { $0.description < $1.description }
-        return HStack {
-            Picker(label, selection: ref) {
-                Text("None").tag(ModelRef?.none)
-                ForEach(all, id: \.self) { r in Text(probeMark(r) + r.description).tag(Optional(r)) }
-            }
-            if let r = ref.wrappedValue { Button("Check") { Task { await model.probe(r) } } }
-        }
-    }
-
-    private func probeMark(_ r: ModelRef) -> String {
-        guard let p = model.config.probes[r.description] else { return "" }
-        return p.toolCalls && p.images ? "✓ " : p.toolCalls ? "◐ " : "✗ "
     }
 }
 
@@ -394,7 +287,16 @@ struct PermissionsView: View {
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        Form {
+        let _ = tick   // read here, so the marks refresh in place every 2 seconds
+        return Form {
+            Section {
+                HStack(alignment: .top) {
+                    Text("Press Allow on each line. Screen Recording and Accessibility turn green only after a restart, so press Restart when you have allowed everything. You come back to this page.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Restart Almost Human") { relaunch() }
+                }
+            }
             row("Microphone", "So Almost Human can hear you.", ok: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, pane: "Privacy_Microphone") {
                 AVCaptureDevice.requestAccess(for: .audio) { _ in }
             }
@@ -417,20 +319,13 @@ struct PermissionsView: View {
                 CNContactStore().requestAccess(for: .contacts) { _, _ in }
             }
             Section("Apps it can work with (optional)") {
-                AppPermission(name: "Notes", id: "com.apple.Notes")
-                AppPermission(name: "Mail", id: "com.apple.mail")
-                AppPermission(name: "Messages", id: "com.apple.MobileSMS")
-                AppPermission(name: "Safari", id: "com.apple.Safari")
-            }
-            HStack {
-                Text("Screen Recording and Accessibility start working after a restart. macOS may ask about Screen Recording again now and then.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Restart Almost Human") { relaunch() }
+                AppPermission(name: "Notes", id: "com.apple.Notes", tick: tick)
+                AppPermission(name: "Mail", id: "com.apple.mail", tick: tick)
+                AppPermission(name: "Messages", id: "com.apple.MobileSMS", tick: tick)
+                AppPermission(name: "Safari", id: "com.apple.Safari", tick: tick)
             }
         }
         .formStyle(.grouped)
-        .id(tick)
         .onReceive(timer) { _ in tick += 1 }
     }
 
@@ -499,6 +394,7 @@ struct VoiceIDSection: View {
 /// Permission to work with one Apple app. macOS can only be asked while that app is running, so it is opened first.
 struct AppPermission: View {
     let name: String, id: String
+    var tick = 0
     @State private var allowed = false
 
     var body: some View {
@@ -509,20 +405,27 @@ struct AppPermission: View {
             if !allowed { Button("Allow") { Task { await ask() } } }
         }
         // Only a running app can be checked, so a yes once seen is remembered for when it is closed.
-        .task {
+        .task(id: tick) {
             let now = await Self.status(id, ask: false)
             if now != OSStatus(procNotFound) { UserDefaults.standard.set(now == noErr, forKey: "automation." + id) }
             allowed = UserDefaults.standard.bool(forKey: "automation." + id)
         }
     }
 
+    /// macOS only answers about an app that is running. So it is started out of sight, and closed again after.
     private func ask() async {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+        var started: NSRunningApplication?
+        if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
             let quiet = NSWorkspace.OpenConfiguration()
             quiet.activates = false
-            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: quiet)
+            quiet.hides = true
+            quiet.addsToRecentItems = false
+            started = try? await NSWorkspace.shared.openApplication(at: url, configuration: quiet)
             try? await Task.sleep(for: .seconds(1))
+            started?.hide()
         }
+        defer { started?.terminate() }
         let answer = await Self.status(id, ask: true)
         allowed = answer == noErr
         UserDefaults.standard.set(allowed, forKey: "automation." + id)
