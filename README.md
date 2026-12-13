@@ -35,7 +35,8 @@ Tap **Right Shift**, say what you need, and Almost Human does it, then tells you
 ## Private and safe by design
 
 - Its voice and your speech recognition run **on your Mac**.
-- It **asks before** sending, deleting or changing anything of yours.
+- It **asks first** before sending email, deleting, paying, writing over a file, or running risky commands and clicks.
+  Messages by iMessage, SMS, WhatsApp and Slack send when you ask.
 - Your keys live in the **Mac Keychain**, never in files or in this repo.
 - **No telemetry.** No Almost Human account and no Almost Human server.
 - **What leaves your Mac:** what you say (as text), and screen pictures or files when a task needs them, go to the AI
