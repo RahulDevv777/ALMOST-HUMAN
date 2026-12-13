@@ -318,11 +318,10 @@ struct PermissionsView: View {
             row("Contacts", "So Almost Human can find who to message.", ok: CNContactStore.authorizationStatus(for: .contacts) == .authorized, pane: "Privacy_Contacts") {
                 CNContactStore().requestAccess(for: .contacts) { _, _ in }
             }
-            Section("Apps it can work with (optional)") {
-                AppPermission(name: "Notes", id: "com.apple.Notes", tick: tick)
-                AppPermission(name: "Mail", id: "com.apple.mail", tick: tick)
-                AppPermission(name: "Messages", id: "com.apple.MobileSMS", tick: tick)
-                AppPermission(name: "Safari", id: "com.apple.Safari", tick: tick)
+            // No buttons here: macOS can only be asked while the other app is open, and opening them got in the way.
+            Section {
+                Text("Notes, Mail, Messages and Safari: nothing to do now. macOS asks the first time you ask Almost Human to use one of them.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
@@ -388,57 +387,5 @@ struct VoiceIDSection: View {
             }
             if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
         }
-    }
-}
-
-/// Permission to work with one Apple app. macOS can only be asked while that app is running, so it is opened first.
-struct AppPermission: View {
-    let name: String, id: String
-    var tick = 0
-    @State private var allowed = false
-
-    var body: some View {
-        HStack {
-            Image(systemName: allowed ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(allowed ? .green : .orange)
-            Text(name)
-            Spacer()
-            if !allowed { Button("Allow") { Task { await ask() } } }
-        }
-        // Only a running app can be checked, so a yes once seen is remembered for when it is closed.
-        .task(id: tick) {
-            let now = await Self.status(id, ask: false)
-            if now != OSStatus(procNotFound) { UserDefaults.standard.set(now == noErr, forKey: "automation." + id) }
-            allowed = UserDefaults.standard.bool(forKey: "automation." + id)
-        }
-    }
-
-    /// macOS only answers about an app that is running. So it is started out of sight, and closed again after.
-    private func ask() async {
-        var started: NSRunningApplication?
-        if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            let quiet = NSWorkspace.OpenConfiguration()
-            quiet.activates = false
-            quiet.hides = true
-            quiet.addsToRecentItems = false
-            started = try? await NSWorkspace.shared.openApplication(at: url, configuration: quiet)
-            try? await Task.sleep(for: .seconds(1))
-            started?.hide()
-        }
-        defer { started?.terminate() }
-        let answer = await Self.status(id, ask: true)
-        allowed = answer == noErr
-        UserDefaults.standard.set(allowed, forKey: "automation." + id)
-        // Said no before: macOS will not ask twice, so show where the switch is.
-        if answer == OSStatus(errAEEventNotPermitted) {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
-        }
-    }
-
-    private static func status(_ id: String, ask: Bool) async -> OSStatus {
-        await Task.detached {
-            let target = NSAppleEventDescriptor(bundleIdentifier: id)
-            return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, ask)
-        }.value
     }
 }

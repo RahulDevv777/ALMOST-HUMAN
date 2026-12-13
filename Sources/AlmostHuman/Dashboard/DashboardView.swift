@@ -68,7 +68,8 @@ struct DashboardView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
+                // The app icon's own artwork without the tile. No outline: the menu bar's blunts the points.
+                AssistantMark().fill(.primary).frame(width: 34, height: 34)
                 Text("Almost Human").font(.system(size: 17, weight: .bold))
             }
             .padding(.horizontal, 10).padding(.top, 44).padding(.bottom, 24)
