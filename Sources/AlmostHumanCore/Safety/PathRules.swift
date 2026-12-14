@@ -118,7 +118,7 @@ public enum PathRules {
         return withRealSpaces("/" + parts.joined(separator: "/"), raw: path)
     }
 
-    /// Folder and file names can end in spaces ("SHOPORA AI "), which the trimming above or the model may
+    /// Folder and file names can end in spaces ("Project Alpha "), which the trimming above or the model may
     /// drop. Where a name doesn't exist but the same name with trailing spaces does, that one is used (BUGS #24).
     static func withRealSpaces(_ abs: String, raw: String) -> String {
         let fm = FileManager.default

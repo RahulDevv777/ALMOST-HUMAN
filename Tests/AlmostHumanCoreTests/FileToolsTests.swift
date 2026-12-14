@@ -101,16 +101,16 @@ private let ctx = ToolContext(turn: 1, callID: "c")
     #expect(s.contains("Documents") && !s.contains(".."))
 }
 
-// Owner report (BUGS #24): "~/Desktop/SHOPORA AI " (name ends in a space) couldn't be opened.
+// Owner report (BUGS #24): "~/Desktop/Project Alpha " (name ends in a space) couldn't be opened.
 @Test func namesEndingInASpaceOpen() async throws {
     let d = try tmpDir(); defer { try? FileManager.default.removeItem(at: d) }
-    let odd = d.appendingPathComponent("SHOPORA AI ")
+    let odd = d.appendingPathComponent("Project Alpha ")
     try FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
     try "x".write(to: odd.appendingPathComponent("plan.txt"), atomically: true, encoding: .utf8)
     let out = try await fileTool("list_files").run(.object(["dir": .string(odd.path)]), ctx)
     #expect(out == .ok("plan.txt"))
     // The model may also drop the space: still found.
-    let out2 = try await fileTool("list_files").run(.object(["dir": .string(d.path + "/SHOPORA AI")]), ctx)
+    let out2 = try await fileTool("list_files").run(.object(["dir": .string(d.path + "/Project Alpha")]), ctx)
     #expect(out2 == .ok("plan.txt"))
 }
 

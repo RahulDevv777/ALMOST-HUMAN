@@ -11,7 +11,7 @@ private let RM = "r" + "m"
 @Test func harmlessCommandsRun() {
     for c in ["ls ~/Desktop", "date", "df -h", "git status", "git log -5", "brew list", "echo hi | wc -c", "python3 --version",
               "grep -r form ~/Documents", "du -sh ~/Downloads", "sw_vers", "ps aux | grep Safari", "find ~/Documents -name '*.pdf'",
-              "ls -la \"~/Desktop/SHOPORA AI\" 2>/dev/null || echo \"Cannot access\"", "ls nothing 2>&1 | head -3"] {
+              "ls -la \"~/Desktop/Project Alpha\" 2>/dev/null || echo \"Cannot access\"", "ls nothing 2>&1 | head -3"] {
         #expect(risk(c) == .act, "\(c)")
     }
 }

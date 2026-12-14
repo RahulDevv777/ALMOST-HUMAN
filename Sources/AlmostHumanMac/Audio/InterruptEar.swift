@@ -12,6 +12,7 @@ public final class EchoCancelledMic: InterruptEar, @unchecked Sendable {
     /// Opening and closing take up to a second, so they happen off the main thread, one at a time.
     private let queue = DispatchQueue(label: "ai.almosthuman.interrupt-mic")
     private var engine: AVAudioEngine?
+    private var watcher: NSObjectProtocol?
 
     public init() {}
 
@@ -65,10 +66,19 @@ public final class EchoCancelledMic: InterruptEar, @unchecked Sendable {
             throw MicError(errorDescription: "I can't start the microphone while talking: \(error.localizedDescription)")
         }
         self.engine = engine
+        // It opens before she talks, and her voice starting can make the Mac reconfigure the sound and stop this
+        // engine without an error: she then heard nothing for the whole answer (2026-12-15). Start it again.
+        watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.queue.async {
+                guard let engine = self?.engine, !engine.isRunning else { return }
+                do { try engine.start() } catch { NSLog("[almost-human] interrupt mic didn't restart: %@", "\(error)") }
+            }
+        }
     }
 
     private func close() {
         guard let engine else { return }
+        if let watcher { NotificationCenter.default.removeObserver(watcher); self.watcher = nil }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         try? engine.inputNode.setVoiceProcessingEnabled(false)

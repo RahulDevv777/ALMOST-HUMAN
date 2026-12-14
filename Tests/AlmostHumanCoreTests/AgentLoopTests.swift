@@ -274,12 +274,12 @@ final class SilentModel: ModelClient, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: url) }
     let log = try ActivityLog(url: url)
     let m = ScriptedModel(steps: [[call("c1", "open")], [.success(.text("Sorry."))]])
-    let open = tool("open", risk: .act) { _ in .failed("I can't find ~/Desktop/SHOPORA AI.") }
+    let open = tool("open", risk: .act) { _ in .failed("I can't find ~/Desktop/Project Alpha.") }
     let l = AgentLoop(router: Router(config: RoutingConfig(main: ref)), client: { _ in m }, registry: ToolRegistry([open]),
                       gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), log: log)
     _ = await run(l)
     let end = try #require(try await log.recent(limit: 10).first { $0.kind == .toolEnd })
-    #expect(end.data["why"] == .string("I can't find ~/Desktop/SHOPORA AI."))
+    #expect(end.data["why"] == .string("I can't find ~/Desktop/Project Alpha."))
 }
 
 // Owner report (BUGS #23): "in a continuous loop doing the task, never answering me back".
