@@ -10,7 +10,19 @@ import Testing
     #expect(WhisperTranscriber.localModel(base: base, model: "m1") == nil)
     let folder = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-m1")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    // 2026-12-15: a download cut off half way was loaded anyway, and the app crashed on every start.
+    let parts = ["MelSpectrogram", "AudioEncoder", "TextDecoder"].flatMap { m in ["model.mil", "coremldata.bin", "weights/weight.bin"].map { "\(m).mlmodelc/\($0)" } }
+    for part in parts {
+        #expect(WhisperTranscriber.localModel(base: base, model: "m1") == nil)
+        let file = folder.appendingPathComponent(part)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+    }
     #expect(WhisperTranscriber.localModel(base: base, model: "m1") == folder.path)
+    let partial = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml/.cache/huggingface/download/openai_whisper-m1/TextDecoderContextPrefill.mlmodelc")
+    try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+    try Data([1]).write(to: partial.appendingPathComponent("weight.bin.abc.incomplete"))
+    #expect(WhisperTranscriber.localModel(base: base, model: "m1") == nil)
     #expect(!WhisperTranscriber.defaultBase.path.contains("/Documents/"))
     #expect(WhisperTranscriber.defaultBase.path.contains("Application Support/Almost Human"))
 }

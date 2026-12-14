@@ -27,10 +27,18 @@ public actor WhisperTranscriber: Transcriber {
             .appendingPathComponent("Almost Human/huggingface", isDirectory: true)
     }
 
-    /// The downloaded model's folder under `base`, if it's there.
+    /// The downloaded model's folder under `base`, if all of it is there. A download cut off half way
+    /// leaves the folder behind, and loading that crashes CoreML; nil makes it fetch what's missing.
     static func localModel(base: URL, model: String) -> String? {
-        let folder = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-\(model)")
-        return FileManager.default.fileExists(atPath: folder.path) ? folder.path : nil
+        let repo = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml")
+        let folder = repo.appendingPathComponent("openai_whisper-\(model)")
+        let needed = ["MelSpectrogram", "AudioEncoder", "TextDecoder"].flatMap { m in
+            ["model.mil", "coremldata.bin", "weights/weight.bin"].map { "\(m).mlmodelc/\($0)" }
+        }
+        guard needed.allSatisfy({ FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }) else { return nil }
+        let partial = repo.appendingPathComponent(".cache/huggingface/download/openai_whisper-\(model)")
+        let halves = FileManager.default.enumerator(atPath: partial.path)?.contains { ($0 as? String)?.hasSuffix(".incomplete") == true }
+        return halves == true ? nil : folder.path
     }
 
     public func prepare() async throws {
