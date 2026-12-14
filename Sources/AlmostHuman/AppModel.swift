@@ -15,7 +15,7 @@ final class OverlayConfirmer: ObservableObject, Confirmer {
     private var waiting: CheckedContinuation<Bool, Never>?
 
     nonisolated func confirm(_ question: String) async -> Bool {
-        if let ask = await MainActor.run(body: { self.phoneAsk }), let answer = await ask(question) { return answer }
+        if let ask = await MainActor.run(body: { self.phoneAsk }), let answer = await ask(CommandRules.aloud(question)) { return answer }
         await MainActor.run { NSSound.beep() }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
@@ -31,7 +31,7 @@ final class OverlayConfirmer: ObservableObject, Confirmer {
                             // A scheduled message is asked twice at most and never left hanging (BUG-35).
                             let yes = ScheduledSend.isQuestion(question)
                                 ? await ScheduledSend.answer(question) { await voice.ask($0) }
-                                : await voice.ask(question)
+                                : await voice.ask(CommandRules.aloud(question))
                             if let yes, !Task.isCancelled, self.asked == id, self.question != nil { self.answer(yes) }
                         }
                     }

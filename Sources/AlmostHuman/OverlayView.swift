@@ -267,7 +267,7 @@ final class OverlayPanel: NSPanel {
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .statusBar
-        collectionBehavior = Panels.everywhere
+        collectionBehavior = Panels.pinned
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false

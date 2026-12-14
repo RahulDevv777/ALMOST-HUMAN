@@ -17,8 +17,38 @@ public enum CommandRules {
         "vm_stat", "sysctl", "pmset", "top", "ping", "find", "git", "brew", "python3", "python", "node", "ruby", "swift", "xcodebuild",
     ]
 
+    /// Starts the part of a question that is shown on the card and never said out loud.
+    static let shownOnly = "\n\nThe exact command: "
+
+    /// What is said out loud: the plain words, without the command.
+    public static func aloud(_ question: String) -> String { question.components(separatedBy: shownOnly)[0] }
+
+    /// The yes-or-no question for a command, in words anyone can follow. Worked out here, not by the model, so it
+    /// can't be talked into calling a delete something harmless. Anything not understood is said to be so.
+    static func question(_ command: String) -> String {
+        let meanings: [(Set<String>, String)] = [
+            (["rm", "rmdir", "trash"], "delete files"),
+            (["mv", "cp"], "move or copy files"),
+            (["mkdir", "touch"], "make new files or folders"),
+            (["kill", "killall", "pkill"], "close a running app"),
+            (["curl", "wget"], "send or fetch something on the internet"),
+        ]
+        var found = Set<Int>(), unclear = command.contains("$(") || command.contains("`")
+        for words in split(command) {
+            guard let first = words.first.map({ ($0 as NSString).lastPathComponent }) else { continue }
+            if let i = meanings.firstIndex(where: { $0.0.contains(first) }) { found.insert(i) }
+            else if first == "osascript" || !readOnly.contains(first) || !readOnlyUse(first, Array(words.dropFirst())) { unclear = true }
+        }
+        if writesWithRedirect(unquoted(command)) { unclear = true }
+        var does = found.sorted().map { meanings[$0].1 }
+        let apps = command.matches(of: /application "([A-Za-z ]+)"/).map { String($0.1) }
+        if let app = apps.first { does.append("use your \(app) app") }
+        if unclear || does.isEmpty { does.append("do something I can't put simply, which could change or delete things") }
+        return "Can I run a command on your Mac? It would \(does.joined(separator: ", and ")). Say yes or no, and if you're not sure, say no.\(shownOnly)\(command)"
+    }
+
     public static func classify(_ command: String, folder: String = "~", home: String) -> RiskClass {
-        let ask = RiskClass.outward(.riskyCommand, summary: "Run `\(command)`?")
+        let ask = RiskClass.outward(.riskyCommand, summary: question(command))
         let pieces = split(command)
         let base = PathRules.normalize(expand(folder, home: home), home: home)
 

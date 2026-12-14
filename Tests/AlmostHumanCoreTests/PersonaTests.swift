@@ -38,6 +38,13 @@ import Testing
     #expect(c.flush() == nil)
 }
 
+@Test func sheChatsLikeAFriendAndStartsAgainWhenTheOwnerIsLost() {
+    let p = Persona.systemPrompt(PersonaSettings(), ownerName: "Alex", platform: "", voice: true)
+    #expect(p.contains("chat back like a friend"))
+    #expect(p.contains("never repeat it in the same words"))
+    #expect(TutorLevel.caveman.style.contains("knows nothing at all"))
+}
+
 @Test func spokenRepliesAreToldToSoundLikeTalking() {
     let spoken = Persona.systemPrompt(PersonaSettings(), ownerName: "Alex", platform: "", voice: true)
     #expect(spoken.contains("never report like a machine"))

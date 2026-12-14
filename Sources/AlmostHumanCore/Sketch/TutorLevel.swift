@@ -25,7 +25,7 @@ public enum TutorLevel: String, Codable, Sendable, CaseIterable {
     public var style: String {
         switch self {
         case .caveman:
-            "Explain like to a caveman: tiny everyday words, very short sentences, one idea at a time, and comparisons with everyday things (food, a house, a road, a box). No jargon; when a real term is needed, say it once and say what it means in caveman words."
+            "Explain to someone who knows nothing at all about this, the way you would to a child you like: tiny everyday words, very short sentences, one idea at a time, and comparisons with everyday things (food, a house, a road, a box). Never use a word you haven't explained; when a real term is needed, say it once and say what it means in baby words. Sound like a friend telling it across the table, not a textbook, and never talk down to them."
         case .intermediate:
             "Explain to someone who knows the basics: plain words, use the real terms and say what each one means, and give one small example."
         case .pro:

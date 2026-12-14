@@ -212,7 +212,7 @@ final class NotchPanel: NSPanel {
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
-        collectionBehavior = Panels.everywhere
+        collectionBehavior = Panels.pinned
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false
