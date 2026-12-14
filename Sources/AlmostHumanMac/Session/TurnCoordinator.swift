@@ -18,6 +18,14 @@ extension Brain {
     public func cutIn(during saying: String) {}
 }
 
+/// What the second mic hears goes nowhere until she is listening for a cut-in: it is opened early.
+private final class EarFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var to: AsyncStream<[Float]>.Continuation?
+    func listen(_ c: AsyncStream<[Float]>.Continuation?) { lock.withLock { to = c } }
+    func send(_ chunk: [Float]) { _ = lock.withLock { to?.yield(chunk) } }
+}
+
 /// Ties ears, brain and voice together: listen, think, speak, listen again, and stop the moment the
 /// owner says so. The ordinary mic is never on while Almost Human is speaking; only the echo-cancelled `ear` is, so the owner
 /// can cut in without her hearing herself.
@@ -61,12 +69,16 @@ public final class TurnCoordinator: ObservableObject {
     /// Bumped whenever Almost Human is stopped: anything from the stopped turn may no longer speak.
     private var turnID = 0
 
-    /// The second mic, on only while she talks; nil, or switched off, means she can't be talked over.
+    /// The second mic, on while she thinks and talks; nil, or switched off, means she can't be talked over.
     private let ear: InterruptEar?
     public var mayInterrupt: @MainActor () -> Bool
     private var earStream: AsyncStream<[Float]>.Continuation?
     private var earID = 0
     private var earHearing = false
+    private let feed = EarFeed()
+    private var earWanted = false
+    /// The last opening or closing asked for, done in order. True when it left the mic open.
+    private var earWork: Task<Bool, Never>?
     /// The owner has started saying something to the ordinary mic.
     private var hearing = false
     /// Where she was before opening herself to tell something: if nothing is said back, she goes there again.
@@ -74,10 +86,14 @@ public final class TurnCoordinator: ObservableObject {
     /// Fewer characters than this left to say isn't worth opening the second mic for: it takes about a second.
     private let leastToInterrupt: Int
 
+    /// Her first moments of speech aren't listened to: the echo cancelling hasn't caught up yet.
+    private let settle: TimeInterval
+
     public init(mic: MicSource, transcriber: Transcriber, speech: SpeechQueue, brain: Brain,
                 idleTimeout: TimeInterval = 8, detector: (() -> SilenceDetector)? = nil,
                 ear: InterruptEar? = nil, mayInterrupt: @escaping @MainActor () -> Bool = { true }, leastToInterrupt: Int = 0,
-                cleanMic: Bool = false) {
+                cleanMic: Bool = false, settle: TimeInterval = 1) {
+        self.settle = settle
         self.cleanMic = cleanMic
         self.leastToInterrupt = leastToInterrupt
         self.ear = ear; self.mayInterrupt = mayInterrupt
@@ -124,6 +140,7 @@ public final class TurnCoordinator: ObservableObject {
         state = .speaking
         if before == .hidden || before == .idle { afterSilence = before }
         let s = session, t = turnID
+        if text.count >= leastToInterrupt { openEar() }
         current = Task { [weak self] in
             await self?.speak(text, turn: t)
             guard let self, s == self.session, t == self.turnID, !Task.isCancelled else { return }
@@ -169,6 +186,9 @@ public final class TurnCoordinator: ObservableObject {
     /// yes or no (silence, or something else): the card on screen still decides.
     public func ask(_ question: String) async -> Bool? {
         stopMic()
+        _ = await earWork?.value
+        let t = turnID
+        defer { if t == turnID, state == .thinking || state == .speaking { openEar() } }
         await speech.say(question)
         await speech.finish()
         if Task.isCancelled { return nil }
@@ -257,6 +277,7 @@ public final class TurnCoordinator: ObservableObject {
     private func stopMic() {
         if let a = askStream { askStream = nil; a.finish() }
         if let e = earStream { earStream = nil; e.finish() }
+        closeEar()
         hearing = false
         if micOn { mic.stop(); micOn = false }
         if micReady { micReady = false }
@@ -300,6 +321,7 @@ public final class TurnCoordinator: ObservableObject {
         heard = text; reply = ""; chips = []
         state = .thinking
         turnID += 1
+        openEar()
         let s = session, brain = self.brain, t = turnID
         current = Task { [weak self] in
             let (events, cont) = AsyncStream.makeStream(of: TurnEvent.self)
@@ -342,22 +364,57 @@ public final class TurnCoordinator: ObservableObject {
         if case .words(let words) = cut { handle(text: words) } else { afterSilence = nil; startListening() }
     }
 
-    /// Lets her finish talking, with the second mic open for the owner to cut in. Only once the thinking is over,
+    /// Opens the second mic before she talks: opening it restarts the speakers, which broke a sentence already
+    /// playing (2026-12-14, owner's OK).
+    private func openEar() {
+        guard !earWanted, let ear, mayInterrupt() else { return }
+        earWanted = true
+        let before = earWork, feed = self.feed
+        earWork = Task {
+            _ = await before?.value
+            do { try await ear.start { feed.send($0) }; return true } catch {
+                NSLog("[almost-human] interrupt mic failed: %@", "\(error)")
+                return false
+            }
+        }
+    }
+
+    private func closeEar() {
+        guard earWanted, let ear else { return }
+        earWanted = false
+        feed.listen(nil)
+        let before = earWork
+        earWork = Task { _ = await before?.value; await ear.stop(); return false }
+    }
+
+    /// Lets her finish talking, with the second mic listening for the owner to cut in. Only once the thinking is over,
     /// so noise can never cut a job off (BUG-01). Returns what to do about anything heard.
     private func finishSpeaking() async -> Interruption {
-        guard let ear, mayInterrupt(), await speech.isSpeaking, await speech.unsaid >= leastToInterrupt else { await speech.finish(); return .carryOn }
+        let t = turnID
+        guard ear != nil, mayInterrupt(), await speech.isSpeaking, await speech.unsaid >= leastToInterrupt else {
+            await speech.finish()
+            // Closed only once she is quiet, and not if a newer turn has it now.
+            if t == turnID { closeEar(); _ = await earWork?.value }
+            return .carryOn
+        }
         let (stream, cont) = AsyncStream.makeStream(of: [Float].self)
         earID += 1
         let id = earID, s = session
         earStream = cont
-        do { try await ear.start { cont.yield($0) } } catch {
-            NSLog("[almost-human] interrupt mic failed: %@", "\(error)")
+        openEar()
+        guard await earWork?.value == true else {
             earStream = nil
             await speech.finish()
             return .carryOn
         }
+        // Not listening until she has been heard for `settle`.
+        while settle > 0, await speech.isSpeaking, !Task.isCancelled {
+            if let since = await speech.heardSince, Date().timeIntervalSince(since) >= settle { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         // Turned off while the mic was opening.
-        guard id == earID, s == session, earStream != nil, !Task.isCancelled else { await ear.stop(); return .carryOn }
+        guard id == earID, s == session, t == turnID, earStream != nil, !Task.isCancelled else { return .carryOn }
+        feed.listen(cont)
         earHearing = false
         let speech = self.speech
         // Ends the listening when she has finished, even if the mic goes silent on us.
@@ -399,7 +456,8 @@ public final class TurnCoordinator: ObservableObject {
         } onCancel: { cont.finish() }
         over.cancel(); giveUp?.cancel()
         if id == earID { earStream = nil; earHearing = false }
-        await ear.stop()
+        if t == turnID { closeEar() }
+        _ = await earWork?.value
         if result == .carryOn, id == earID, s == session, !Task.isCancelled {
             await speech.resume()
             await speech.finish()
@@ -423,6 +481,9 @@ public final class TurnCoordinator: ObservableObject {
     }
 
     private func speak(_ sentence: String, turn: Int? = nil) async {
+        if let turn, turn != turnID || Task.isCancelled { return }
+        // Not a word until the second mic is ready.
+        _ = await earWork?.value
         if let turn, turn != turnID || Task.isCancelled { return }
         await speech.say(sentence)
         if state == .thinking { state = .speaking }

@@ -11,10 +11,15 @@ final class FakeEar: InterruptEar, @unchecked Sendable {
     private(set) var starts = 0, stops = 0
     var on: Bool { lock.withLock { task != nil } }
     var broken = false
+    /// Opening the real mic takes a moment, and restarts the speakers.
+    var opening: Duration = .zero
+    /// When the one utterance comes, in chunks (about 10 ms each) after opening.
+    var talksAt = 20
     init(speaks: Bool) { speak = speaks }
 
     func start(_ onChunk: @escaping @Sendable ([Float]) -> Void) async throws {
         if broken { throw MicError(errorDescription: "no") }
+        try? await Task.sleep(for: opening)
         lock.withLock {
             starts += 1
             let talk = speak; speak = false
@@ -22,7 +27,7 @@ final class FakeEar: InterruptEar, @unchecked Sendable {
                 let loud = [Float](repeating: 0.2, count: 1600), quiet = [Float](repeating: 0, count: 1600)
                 var i = 0
                 while !Task.isCancelled {
-                    onChunk(talk && i >= 2 && i < 8 ? loud : quiet)
+                    onChunk(talk && i >= self.talksAt && i < self.talksAt + 6 ? loud : quiet)
                     i += 1
                     try? await Task.sleep(for: .milliseconds(10))
                 }
@@ -34,12 +39,12 @@ final class FakeEar: InterruptEar, @unchecked Sendable {
 }
 
 @MainActor
-private func make(ear: FakeEar, transcripts: [String], brain: FakeBrain, utterances: Int = 1, clip: Duration = .milliseconds(150), on: Bool = true)
+private func make(ear: FakeEar, transcripts: [String], brain: FakeBrain, utterances: Int = 1, clip: Duration = .milliseconds(150), on: Bool = true, settle: TimeInterval = 0)
     -> (TurnCoordinator, FakeMic, FakeOut) {
     let mic = FakeMic(utterances: utterances), out = FakeOut(clip: clip)
     let c = TurnCoordinator(mic: mic, transcriber: FakeTranscriber(transcripts), speech: SpeechQueue(synth: FakeSynth(), out: out), brain: brain,
                             detector: { SilenceDetector(endSilence: 0.2, maxNoSpeech: 0.5) },
-                            ear: ear, mayInterrupt: { on })
+                            ear: ear, mayInterrupt: { on }, settle: settle)
     return (c, mic, out)
 }
 
@@ -122,13 +127,68 @@ private let long: [TurnEvent] = [.text(String(repeating: "The first board is qui
     #expect(c.state == .hidden && !ear.on && mic.starts == before)
 }
 
-@MainActor @Test func theSecondMicIsOffWhileSheIsStillThinking() async {
-    let ear = FakeEar(speaks: false), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
-    let (c, _, _) = make(ear: ear, transcripts: ["do the job"], brain: brain)
+// Owner's OK 2026-12-14: opened while she thinks, because opening it restarts the speakers. What it hears then
+// still can't stop the job (BUG-01).
+@MainActor @Test func theSecondMicOpensWhileSheThinksButHearsNothing() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    let (c, mic, out) = make(ear: ear, transcripts: ["do the job", "stop"], brain: brain)
     c.summon()
-    await waitUntil { !brain.asked.isEmpty }
-    try? await Task.sleep(for: .milliseconds(300))
-    #expect(ear.starts == 0)
+    await waitUntil { ear.on }
+    #expect(c.state == .thinking)
+    await waitUntil { mic.starts >= 2 }
+    #expect(brain.asked == ["do the job"] && out.paused == 0 && !out.played.isEmpty && !ear.on)
+}
+
+@MainActor @Test func sheNeverStartsTalkingWhileTheSecondMicIsStillOpening() async {
+    let ear = FakeEar(speaks: false), brain = FakeBrain(events: long)
+    ear.opening = .milliseconds(400)
+    let (c, _, out) = make(ear: ear, transcripts: ["tell me"], brain: brain, clip: .seconds(2))
+    c.summon()
+    await waitUntil { out.isPlaying }
+    #expect(ear.on)
+    c.dismiss()
+    await waitUntil { !ear.on }
+    #expect(!ear.on)
+}
+
+// Real mics, 2026-12-14: with the mic already open, the start of her own voice can get through before the echo
+// cancelling has caught up.
+@MainActor @Test func theFirstMomentOfHerOwnVoiceNeverPausesHer() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, mic, out) = make(ear: ear, transcripts: ["tell me", "stop"], brain: brain, clip: .milliseconds(600), settle: 1)
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(out.paused == 0 && brain.asked == ["tell me"])
+    c.dismiss()
+}
+
+/// Making the first sound takes a moment, as the real voice does.
+private struct SlowSynth: Synthesizer {
+    func prepare() async throws {}
+    func audio(for text: String) async throws -> Data { try await Task.sleep(for: .milliseconds(800)); return Data(text.utf8) }
+}
+
+@MainActor @Test func herFirstMomentIsCountedFromWhenSheIsHeard() async {
+    let ear = FakeEar(speaks: true); ear.talksAt = 110   // over a second after opening, but just after her voice starts
+    let mic = FakeMic(utterances: 1), out = FakeOut(clip: .seconds(2)), brain = FakeBrain(events: [.text("Here is the comparison. ")])
+    let c = TurnCoordinator(mic: mic, transcriber: FakeTranscriber(["tell me", "stop"]), speech: SpeechQueue(synth: SlowSynth(), out: out), brain: brain,
+                            detector: { SilenceDetector(endSilence: 0.2, maxNoSpeech: 0.5) }, ear: ear, settle: 1)
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(out.paused == 0 && brain.asked == ["tell me"])
+    c.dismiss()
+}
+
+@MainActor @Test func aYesOrNoIsNeverHeardWithBothMicsOpen() async {
+    let ear = FakeEar(speaks: false), brain = FakeBrain(events: [.text("Done. ")], delay: .seconds(4))
+    let (c, mic, _) = make(ear: ear, transcripts: ["send it"], brain: brain)
+    mic.playing = { ear.on }   // noted at each start of the ordinary mic
+    c.summon()
+    await waitUntil { ear.on }
+    _ = await c.ask("Shall I?")
+    #expect(mic.starts == 2 && !mic.startedWhilePlaying)
+    await waitUntil { ear.on }   // ready again before she says the rest
+    #expect(ear.on)
     c.dismiss()
 }
 

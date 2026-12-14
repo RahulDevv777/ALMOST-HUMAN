@@ -55,6 +55,8 @@ public actor SpeechQueue {
     public private(set) var unsaid = 0
     /// The clip playing now, for showing her words in step with her voice.
     public private(set) var clip: SpokenClip?
+    /// When she was first heard since she was last quiet.
+    public private(set) var heardSince: Date?
 
     public func pause() async { await out.pause() }
     public func resume() async { await out.resume() }
@@ -86,6 +88,7 @@ public actor SpeechQueue {
         worker = nil
         isSpeaking = false
         clip = nil
+        heardSince = nil
         await out.stop()
     }
 
@@ -121,6 +124,7 @@ public actor SpeechQueue {
             }
             if let audio, g == generation, !Task.isCancelled {
                 saying = text
+                if heardSince == nil { heardSince = Date() }
                 clip = SpokenClip(text: text, start: Date(), seconds: SpokenClip.seconds(audio, text))
                 try? await out.play(audio)
             }
@@ -128,6 +132,6 @@ public actor SpeechQueue {
             if next == nil, pending.isEmpty { break }
         }
         next?.cancel()
-        if g == generation { worker = nil; isSpeaking = false; unsaid = 0; clip = nil }
+        if g == generation { worker = nil; isSpeaking = false; unsaid = 0; clip = nil; heardSince = nil }
     }
 }
