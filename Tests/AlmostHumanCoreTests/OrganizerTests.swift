@@ -82,7 +82,7 @@ func someFoldersAreNeverTidied(asked: String) throws {
     guard case .outward(_, let question) = k.move.classify(moves([("beach.jpg", "Photos"), ("bill.pdf", "Bills")])) else {
         Issue.record("it must ask"); return
     }
-    #expect(question == "Move 2 files in Test copies?\nbeach.jpg → Photos\nbill.pdf → Bills")
+    #expect(question == "Shall I tidy 2 files in Test copies, like this?\nbeach.jpg → Photos\nbill.pdf → Bills")
 }
 
 @Test(arguments: [("missing.txt", "A"), ("a.txt", ".."), ("a.txt", "A/B"), ("a.txt", ".hid"), ("a.txt", ""), ("../out.txt", "A"),

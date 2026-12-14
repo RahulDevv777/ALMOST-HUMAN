@@ -119,7 +119,7 @@ public enum Organizer {
             classify: { a in
                 do {
                     let list = try read(a, folder: folder, home: home)
-                    let head = "Move \(count(list.count)) in \(name)?"
+                    let head = "Shall I tidy \(count(list.count)) in \(name), like this?"
                     return .outward(.overwrite, summary: ([head] + list.map { "\($0.file) → \($0.into)" }).joined(separator: "\n"))
                 } catch {
                     refused((error as? Bad)?.code ?? "other")

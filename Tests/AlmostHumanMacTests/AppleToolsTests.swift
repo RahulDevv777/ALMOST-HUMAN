@@ -23,6 +23,8 @@ final class FakeCalendar: CalendarStore, @unchecked Sendable {
         return "R1"
     }
     func moveReminder(id: String, due: Date) async throws { moved.append((id, due)) }
+    var relisted: [(String, String)] = []
+    func moveReminder(id: String, list: String) async throws { relisted.append((id, list)) }
     func deleteReminder(id: String) async throws { deleted.append(id) }
     func completeReminder(id: String) async throws { completed.append(id) }
 }
@@ -191,7 +193,7 @@ func addGoesToTheNamedListHoweverItIsSaid(_ said: String) async throws {
 @Test func deleteAsksByNameAndRemovesOnlyThatOne() async throws {
     let cal = FakeCalendar(); cal.reminderList = [item("1", "Eggs", list: "Shopping"), item("2", "Rent")]
     let t = reminders(cal)
-    #expect(t.classify(a(#"{"action":"delete","id":"1","title":"Eggs"}"#)) == .outward(.delete, summary: "Delete the reminder \"Eggs\"?"))
+    #expect(t.classify(a(#"{"action":"delete","id":"1","title":"Eggs"}"#)) == .outward(.delete, summary: "Shall I delete your reminder \"Eggs\"? Once it's gone, it's gone."))
     #expect(t.classify(a(#"{"action":"delete","id":"1"}"#)).isBlocked)   // the question must be able to name it
     // The question named "Eggs"; an id belonging to something else is refused.
     #expect(try await t.run(a(#"{"action":"delete","id":"2","title":"Eggs"}"#), ctx).status == .failed)
@@ -204,7 +206,7 @@ func addGoesToTheNamedListHoweverItIsSaid(_ said: String) async throws {
     let cal = FakeCalendar(); cal.reminderList = [item("1", "Eggs", list: "Shopping"), item("2", "Buy egg cups")]
     let t = reminders(cal)
     let call = a(#"{"action":"delete","title":"eggs"}"#)
-    #expect(t.classify(call) == .outward(.delete, summary: "Delete the reminder \"eggs\"?"))
+    #expect(t.classify(call) == .outward(.delete, summary: "Shall I delete your reminder \"eggs\"? Once it's gone, it's gone."))
     #expect(try await t.run(call, ctx).status == .ok && cal.deleted == ["1"])
     cal.deleted = []; cal.reminderList = [item("1", "Eggs", list: "Shopping"), item("3", "Eggs")]
     #expect(try await t.run(call, ctx).status == .failed && cal.deleted.isEmpty)
@@ -226,4 +228,14 @@ func ordinaryRemindersAreStillAdded(_ title: String) async throws {
     let cal = FakeCalendar()
     _ = try await reminders(cal).run(.object(["action": .string("add"), "title": .string(title), "notes": .string("take tablets")]), ctx)
     #expect(cal.addedReminders.count == 1)
+}
+
+// 2026-12-15: changing lists was done by deleting and adding again, so she asked about deleting.
+@Test func movingAReminderToAnotherListDeletesNothingAndAsksNothing() async throws {
+    let cal = FakeCalendar(); cal.reminderList = [item("1", "Apply", list: "Inbox")]
+    let t = reminders(cal)
+    let call = a(#"{"action":"move","title":"Apply","list":"Reminders"}"#)
+    #expect(t.classify(call) == .act)
+    #expect(try await t.run(call, ctx).status == .ok)
+    #expect(cal.relisted.map(\.0) == ["1"] && cal.deleted.isEmpty)
 }

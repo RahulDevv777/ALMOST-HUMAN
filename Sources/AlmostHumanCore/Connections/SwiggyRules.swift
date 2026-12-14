@@ -30,9 +30,9 @@ public enum SwiggyRules {
     /// What the owner is asked before an action, or nil for the usual question.
     static func question(_ action: String) -> String? {
         switch action {
-        case place: "Place this Swiggy order? Swiggy will show a QR code and you pay by scanning it in your UPI app. I never pay."
-        case "confirm_order": "Confirm your paid Swiggy order?"
-        case "create_address": "Save a new delivery address on Swiggy?"
+        case place: "Shall I place this Swiggy order? Swiggy will show you a QR code for scanning in your UPI app. I never pay for you."
+        case "confirm_order": "All paid? Shall I confirm your Swiggy order?"
+        case "create_address": "Shall I save that new delivery address on Swiggy?"
         default: nil
         }
     }

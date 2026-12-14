@@ -42,7 +42,7 @@ private func setup() throws -> (AgentBrain, Seen, Answers, SkillFolder) {
     let (brain, model, answers, _) = try setup()
     let no = await brain.reply(to: "do evening review", image: nil) { _ in }
     #expect(answers.asked.count == 1 && answers.asked[0].contains("evening review") && answers.asked[0].contains("open Notes"))
-    #expect(model.requests.isEmpty && no.finalText.contains("didn't run"))
+    #expect(model.requests.isEmpty && no.finalText.contains("left"))
     answers.yes = true
     _ = await brain.reply(to: "do evening review", image: nil) { _ in }
     let sent = model.requests.last!.messages.last!.text

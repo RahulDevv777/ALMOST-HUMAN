@@ -367,3 +367,36 @@ final class TrickleModel: ModelClient, @unchecked Sendable {
     #expect(ends.compactMap { $0.data["why"]?.stringValue }.count == 3)
 }
 
+
+// 2026-12-15: she said a reminder was added without adding it.
+@Test func sayingItIsDoneWithoutDoingItIsSentBackToDoIt() async {
+    let ran = Box<[String]>([])
+    let m = ScriptedModel(steps: [[.success(.text("I've popped that in for you."))],
+                                  [call("c1", "reminders")], [.success(.text("There we are."))]])
+    let (l, _, _) = loop([ref: m], tools: [tool("reminders", risk: .act, ran: ran)])
+    let out = await run(l, "remind me to go to the temple")
+    #expect(ran.get() == ["reminders"] && out.finalText == "There we are.")
+    #expect(out.messages.map(\.role) == [.user, .assistant, .tool, .assistant])   // the claim and the note are not kept
+}
+
+@Test func itIsOnlySentBackOnceAndKeepsWhatWasSaid() async {
+    let m = ScriptedModel(steps: [[.success(.text("Done, I'll nudge you at five."))], [], [.success(.text("never asked for"))]])
+    let (l, _, _) = loop([ref: m], tools: [tool("reminders", risk: .act)])
+    let out = await run(l)
+    #expect(m.requests.count == 2 && out.finalText == "Done, I'll nudge you at five.")
+    #expect(out.messages.map(\.role) == [.user, .assistant])
+}
+
+@Test(arguments: ["Hi!", "You've had a long day.", "Shall I add that to your reminders?", "I can set that for you.", "That film is done really well."])
+func ordinaryTalkIsNotSentBack(_ said: String) async {
+    let m = ScriptedModel(steps: [[.success(.text(said))]])
+    let (l, _, _) = loop([ref: m], tools: [tool("reminders", risk: .act)])
+    _ = await run(l)
+    #expect(m.requests.count == 1)
+}
+
+@Test(arguments: ["I've added it.", "I added that to your list.", "Popped it in your reminders.", "Your reminder is set.",
+                  "Done, see you at ten.", "All set!", "I’ll remind you tomorrow at ten.", "I have saved it."])
+func claimsAreSpotted(_ said: String) {
+    #expect(AgentLoop.claimsDone(said))
+}

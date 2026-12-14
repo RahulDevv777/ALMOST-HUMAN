@@ -8,7 +8,7 @@ private func args(_ s: String) -> JSONValue { try! JSONValue(parsing: s) }
 
 @Test func riskyStepMakesWholeCallOutward() {
     let risk = tool("operate").classify(args(#"{"target":"Mail","steps":[{"do":"fill","field":"To","text":"a"},{"do":"click_text","text":"Send"}]}"#))
-    #expect(risk == .outward(.riskyClick, summary: "Click \"Send\" in Mail?"))
+    #expect(risk == .outward(.riskyClick, summary: "Shall I press \"Send\" in Mail for you?"))
 }
 
 @Test func handsOffAppIsBlocked() {

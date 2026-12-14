@@ -222,6 +222,6 @@ public final class Connections: @unchecked Sendable {
             details = o.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.stringValue ?? $0.value.encoded())" }.joined(separator: ", ")
         }
         if details.count > 300 { details = "\(details.prefix(300))… and \(details.count - 300) more characters" }
-        return "Use \(service) to \"\(plain)\", sending \(details)?"
+        return "Shall I go ahead and \"\(plain)\" on \(service)? Here's what I'd send: \(details)."
     }
 }

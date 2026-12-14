@@ -56,9 +56,9 @@ public enum AppleTools {
         let rem = ToolSpec(
             declaration: ToolDeclaration(
                 name: "reminders",
-                description: "The owner's Reminders and lists (shopping, to-do and so on). list: open reminders with ids; give list for one list, today for what is due today or overdue. add: one item per call, optional list (made if new) and due time (alerts then). complete: tick one off. snooze: move one later, by minutes from now or to a new due. delete: remove one for good (asks the owner; give its exact title, and the id if several share it). complete and snooze take an id, or title words when only one matches. Not for the daily reminder about pending notes: that is notebook, action evening, alone. Something to be DONE at a time (a briefing, a check) is schedule, and a message to be SENT at a time is scheduled_message, not a reminder.",
+                description: "The owner's Reminders and lists (shopping, to-do and so on). list: open reminders with ids; give list for one list, today for what is due today or overdue. add: one item per call, optional list (made if new) and due time (alerts then). complete: tick one off. snooze: move one later, by minutes from now or to a new due. move: put one on another list (give title and the list it goes to); never delete and add again to move. delete: remove one for good (asks the owner; give its exact title, and the id if several share it). complete and snooze take an id, or title words when only one matches. Not for the daily reminder about pending notes: that is notebook, action evening, alone. Something to be DONE at a time (a briefing, a check) is schedule, and a message to be SENT at a time is scheduled_message, not a reminder.",
                 parameters: .object([
-                    "action": .string("What to do", oneOf: ["list", "add", "complete", "snooze", "delete"]),
+                    "action": .string("What to do", oneOf: ["list", "add", "complete", "snooze", "move", "delete"]),
                     "title": .string("add: what to remember. complete, snooze, delete: which one"),
                     "list": .string("The list's name, e.g. Shopping"), "today": .boolean("list: only due today or overdue"),
                     "due": .string("add, snooze: e.g. 2026-12-02T18:00"), "minutes": .number("snooze: this many minutes from now"),
@@ -69,7 +69,7 @@ public enum AppleTools {
                 case "list": return .observe
                 case "delete":
                     guard let t = a["title"]?.stringValue, !t.isEmpty else { return .blocked("Say which reminder by its title.") }
-                    return .outward(.delete, summary: "Delete the reminder \"\(t)\"?")
+                    return .outward(.delete, summary: "Shall I delete your reminder \"\(t)\"? Once it's gone, it's gone.")
                 default: return .act
                 }
             },
@@ -97,9 +97,10 @@ public enum AppleTools {
                     if !wanted.isEmpty { list = try await existing().0 ?? wanted.prefix(1).uppercased() + wanted.dropFirst() }
                     _ = try await calendar.addReminder(title: title, due: due, notes: a["notes"]?.stringValue, list: list)
                     return .ok("Added \"\(title)\"" + (list.map { " to the \($0) list" } ?? " to Reminders") + (due.map { ", \(show($0))." } ?? "."))
-                case "complete", "snooze", "delete":
+                case "complete", "snooze", "move", "delete":
                     let open = try await calendar.reminders(includeDone: false)
-                    let hits = Reminders.matches(open, id: id, title: title, list: wanted)
+                    // For a move, `list` is where it goes, not where it is.
+                    let hits = Reminders.matches(open, id: id, title: title, list: a["action"]?.stringValue == "move" ? "" : wanted)
                     // An id given for ticking off goes straight to Reminders, which knows if it exists.
                     if hits.isEmpty, !id.isEmpty, a["action"]?.stringValue == "complete" {
                         try await calendar.completeReminder(id: id)
@@ -111,6 +112,11 @@ public enum AppleTools {
                     case "complete":
                         try await calendar.completeReminder(id: r.id)
                         return .ok("Ticked off \"\(r.title)\".")
+                    case "move":
+                        guard !wanted.isEmpty else { return .failed("Say which list to move it to.") }
+                        let to = try await existing().0 ?? wanted.prefix(1).uppercased() + wanted.dropFirst()
+                        try await calendar.moveReminder(id: r.id, list: to)
+                        return .ok("Moved \"\(r.title)\" to the \(to) list.")
                     case "snooze":
                         if r.repeats { return .failed("\"\(r.title)\" repeats, so moving it would move the whole series. I left it; they can change it in Reminders.") }
                         let minutes = a["minutes"]?.doubleValue ?? 0

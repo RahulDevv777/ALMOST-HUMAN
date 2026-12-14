@@ -38,7 +38,7 @@ public enum ScheduledSend {
         return p.next(after: now, calendar: calendar) == nil ? nil : p
     }
 
-    static let questionStart = "Schedule this "
+    static let questionStart = "Shall I schedule this "
     public static func isQuestion(_ q: String) -> Bool { q.hasPrefix(questionStart) }
 
     /// The card shows the number as it is; aloud it is read digit by digit in short groups, so a wrong digit can be heard.
@@ -62,7 +62,7 @@ public enum ScheduledSend {
     public static func answer(_ q: String, wait: Duration = .seconds(30), ask: (String) async -> Bool?) async -> Bool? {
         if let yes = await ask(aloud(q)) { return yes }
         if Task.isCancelled { return nil }
-        if let yes = await ask("Sorry, I didn't catch that. Should I schedule it, yes or no?") { return yes }
+        if let yes = await ask("Sorry, I missed that. Shall I schedule it? A yes or a no is plenty.") { return yes }
         try? await Task.sleep(for: wait)
         return Task.isCancelled ? nil : false
     }

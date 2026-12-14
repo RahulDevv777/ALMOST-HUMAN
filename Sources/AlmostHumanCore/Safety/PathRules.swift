@@ -17,6 +17,13 @@ public enum AccessMode: Sendable, Equatable {
 /// Which files Almost Human may read or change. Every rule is checked on the path as given and on where it
 /// really leads once symlinks are followed, so a link in a harmless folder can't reach a secret.
 public enum PathRules {
+    /// A file the way a person says it: its name and the folder it's in, not a path.
+    static func spoken(_ path: String) -> String {
+        let p = path as NSString
+        let folder = (p.deletingLastPathComponent as NSString).lastPathComponent
+        return folder.isEmpty || folder == "/" || folder == "~" ? p.lastPathComponent : "\(p.lastPathComponent) in your \(folder) folder"
+    }
+
     // Keys, tokens, passwords, cookies, keychains, shell history: never read, never written.
     private static let secret = patterns([
         #"(^|/)\.ssh(/|$)"#, #"(^|/)\.gnupg(/|$)"#, #"(^|/)\.aws(/|$)"#, #"(^|/)\.kube/config$"#,
@@ -91,7 +98,7 @@ public enum PathRules {
             guard both.allSatisfy({ p in roots.contains { p.hasPrefix($0 + "/") } }) else {
                 return done(.block("I only write inside your home folder, not \(path)."))
             }
-            return done(exists ? .ask("Overwrite \(rel(abs))?") : .allow)
+            return done(exists ? .ask("You've already got \(spoken(rel(abs))). Shall I replace what's in it?") : .allow)
         }
     }
 

@@ -98,12 +98,12 @@ public enum HandsTools {
             guard let kind = RiskyLabels.kind(of: words) else { continue }
             // Sending asks only in email; deleting, paying, buying and the rest ask everywhere.
             if sendWords.contains(kind) && !mail { continue }
-            return .outward(.riskyClick, summary: "Click \"\(words)\" in \(app)?")
+            return .outward(.riskyClick, summary: "Shall I press \"\(words)\" in \(app) for you?")
         }
         // Return, a click at a point or a typed line break can send an email; elsewhere they just run.
         if mail, let s = steps.first(where: { submits($0) || ($0.kind == .key && $0.key?.lowercased().replacingOccurrences(of: " ", with: "") == "cmd+shift+d") }) {
-            let what = s.kind == .clickAt ? "Click a spot" : s.kind == .key ? "Press \(s.key ?? "Return")" : "Type a line break"
-            return .outward(.riskyClick, summary: "\(what) in \(app)? It may send the email.")
+            let what = s.kind == .clickAt ? "click a spot" : s.kind == .key ? "press \(s.key ?? "Return")" : "start a new line"
+            return .outward(.riskyClick, summary: "Shall I \(what) in \(app)? That could send the email, so I'm checking with you first.")
         }
         return .act
     }

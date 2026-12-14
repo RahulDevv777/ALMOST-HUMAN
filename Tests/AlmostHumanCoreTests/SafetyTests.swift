@@ -23,7 +23,7 @@ private let home = FileManager.default.homeDirectoryForCurrentUser.path
 @Test func writesFollowRules() {
     #expect(PathRules.check("~/.zshrc", mode: .write(exists: true), home: home).verdict.isBlock)
     #expect(PathRules.check("/etc/hosts", mode: .write(exists: true), home: home).verdict.isBlock)
-    #expect(PathRules.check("~/Documents/a.txt", mode: .write(exists: true), home: home).verdict == .ask("Overwrite Documents/a.txt?"))
+    #expect(PathRules.check("~/Documents/a.txt", mode: .write(exists: true), home: home).verdict == .ask("You've already got a.txt in your Documents folder. Shall I replace what's in it?"))
     #expect(PathRules.check("~/Documents/new.txt", mode: .write(exists: false), home: home).verdict == .allow)
     #expect(PathRules.check("~/Notes/_raw/x.md", mode: .write(exists: false), home: home, readOnly: ["~/Notes/_raw"]).verdict.isBlock)
 }

@@ -13,7 +13,7 @@ private func send(_ people: [ContactInfo], _ spy: ScriptSpy) -> ToolSpec {
 @Test func mailAsksWithExactText() {
     let t = send([priya], ScriptSpy())
     let risk = t.classify(.object(["to": .string("priya@example.com"), "channel": .string("mail"), "subject": .string("Late"), "text": .string("Ten minutes late")]))
-    #expect(risk == .outward(.sendMail, summary: "Email priya@example.com, subject \"Late\":\n\"Ten minutes late\"\nSend it?"))
+    #expect(risk == .outward(.sendMail, summary: "Here's the email for priya@example.com, subject \"Late\":\n\"Ten minutes late\"\nShall I send it?"))
 }
 
 @Test func imessageRunsWithoutAsking() async throws {

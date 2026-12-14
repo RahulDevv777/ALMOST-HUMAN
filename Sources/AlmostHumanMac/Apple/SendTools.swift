@@ -95,8 +95,8 @@ public enum SendTools {
                 // An email is approved with its exact address, so a name is looked up first (and sends nothing).
                 guard channel == .mail, a["to"]?.stringValue?.contains("@") == true else { return .act }
                 let subject = a["subject"]?.stringValue ?? ""
-                return .outward(.sendMail, summary: "Email \(shown(a["to"]?.stringValue ?? "?"))" + (subject.isEmpty ? "" : ", subject \"\(shown(subject))\"")
-                                 + ":\n\"\(shown(a["text"]?.stringValue ?? ""))\"\nSend it?")
+                return .outward(.sendMail, summary: "Here's the email for \(shown(a["to"]?.stringValue ?? "?"))" + (subject.isEmpty ? "" : ", subject \"\(shown(subject))\"")
+                                 + ":\n\"\(shown(a["text"]?.stringValue ?? ""))\"\nShall I send it?")
             },
             run: { a, _ in
                 guard let channel = channel(a) else {

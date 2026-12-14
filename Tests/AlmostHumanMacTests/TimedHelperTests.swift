@@ -54,7 +54,7 @@ private func store() throws -> MemoryStore {
     let asked = Asked()
     #expect(await HelperRequest.schedule(p, t, store: m, now: now, calendar: utc()) { q in asked.add(q); return false } == "Okay, I didn't set it.")
     #expect(try await m.timedHelpers().isEmpty)
-    #expect(asked.all.first?.hasPrefix("Schedule this take over, once, today at 6:00 PM, in Safari:") == true)
+    #expect(asked.all.first?.hasPrefix("Shall I schedule this take over, once, today at 6:00 PM, in Safari:") == true)
     #expect(ScheduledSend.isQuestion(asked.all[0]))
     _ = await HelperRequest.schedule(p, t, store: m, now: now, calendar: utc()) { _ in true }
     let saved = try await m.timedHelpers()

@@ -15,7 +15,7 @@ public enum MemoryTools {
                 ], required: ["action"])),
             timeout: .seconds(10),
             classify: { a in
-                a["action"]?.stringValue == "forget_all" ? .outward(.delete, summary: "Forget everything I remember about you?") : .observe
+                a["action"]?.stringValue == "forget_all" ? .outward(.delete, summary: "Do you really want me to forget everything I know about you? It's a clean slate, and I can't get it back.") : .observe
             },
             run: { a, context in
                 let text = a["text"]?.stringValue ?? ""

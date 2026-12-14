@@ -35,6 +35,8 @@ public protocol CalendarStore: Sendable {
     func addReminder(title: String, due: Date?, notes: String?, list: String?) async throws -> String
     func completeReminder(id: String) async throws
     func moveReminder(id: String, due: Date) async throws
+    /// Onto another list (made if new): the reminder itself is kept.
+    func moveReminder(id: String, list: String) async throws
     func deleteReminder(id: String) async throws
 }
 
@@ -139,6 +141,12 @@ public final class EventKitStore: CalendarStore, @unchecked Sendable {
     public func moveReminder(id: String, due: Date) async throws {
         let r = try await reminder(id)
         setDue(r, due)
+        try store.save(r, commit: true)
+    }
+
+    public func moveReminder(id: String, list: String) async throws {
+        let r = try await reminder(id)
+        r.calendar = try reminderList(list)
         try store.save(r, commit: true)
     }
 

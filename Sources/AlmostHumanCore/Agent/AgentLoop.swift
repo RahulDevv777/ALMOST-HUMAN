@@ -71,6 +71,8 @@ public struct AgentLoop: Sendable {
         var seen: [String: Int] = [:]
         var totalCalls = 0
         var ownerSaidNo = false
+        var claimed: String?   // what she said was done, when nothing had been
+        var extra: [Int] = []
         let asked = Flag()
         var held: Set<String>?
         var failStreak = 0
@@ -78,7 +80,7 @@ public struct AgentLoop: Sendable {
         var waited = Duration.zero   // time spent waiting before steps, which the budget doesn't count
         func overTime() -> Bool { clock.now - started - waited > limits.turnBudget }
         func end(_ status: TurnOutcome.Status, _ text: String) -> TurnOutcome {
-            var o = TurnOutcome(messages: new, finalText: text, status: status); o.asked = asked.isSet; return o
+            var o = TurnOutcome(messages: new.enumerated().filter { !extra.contains($0.offset) }.map(\.element), finalText: text, status: status); o.asked = asked.isSet; return o
         }
         func stopped(_ why: String) -> TurnOutcome { end(.stopped(why), why) }
         func failed(_ why: String) -> TurnOutcome { end(.failed(why), why) }
@@ -164,6 +166,19 @@ public struct AgentLoop: Sendable {
                 return stopped(why)
             }
             if Task.isCancelled { return stopBeforeRunning("Stopped.") }
+            // Saying it is done is not doing it: sent back once (2026-12-15).
+            if calls.isEmpty, let said = claimed, text.isEmpty {
+                new.removeLast(2)   // the empty reply and the note
+                extra = []
+                return end(.completed, said)
+            }
+            if calls.isEmpty, totalCalls == 0, !registry.declarations.isEmpty, Self.claimsDone(text) {
+                claimed = text
+                // The claim and the note to her are not part of the conversation that is kept.
+                extra = [new.count - 1, new.count]
+                new.append(.user(Self.doItNow))
+                continue
+            }
             if calls.isEmpty { return end(.completed, text) }
 
             // The owner said no: the model may answer in words, but tries nothing else (no asking again).
@@ -199,6 +214,19 @@ public struct AgentLoop: Sendable {
         }
         return stopped("That took too many steps, so I stopped. Here's where I got to.")
     }
+
+    /// Words that say something has been done. Deliberately narrow: offers and questions don't count.
+    static func claimsDone(_ text: String) -> Bool {
+        let t = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let verbs = "(added|set|saved|put|popped|noted|scheduled|created|sent|deleted|moved|booked|updated)"
+        let claims = [#"\bi('ve| have)? (just |now |already )?"# + verbs + #"\b"#,
+                      #"\bi'll (remind|nudge|ping|wake) you\b"#,
+                      #"(^|[.!] )(done[,.!]|all set|consider it done|(added|saved|popped|put) (it|that))"#,
+                      #"\breminder('s| is| has been) (set|added|saved)"#]
+        return claims.contains { t.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    private static let doItNow = "[A note from the app, not from the owner] You just said it was done, but you did nothing: no tool ran. Do it now with your tools, then tell them in one short line. If you truly cannot, say so plainly. If it was already done earlier in this conversation or nothing needed doing, reply with nothing."
 
     // MARK: running calls
 

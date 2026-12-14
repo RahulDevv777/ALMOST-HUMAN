@@ -67,7 +67,7 @@ func ordinaryThingsAreKept(_ s: String) { #expect(MemoryFilter.refusal(s) == nil
 
 @Test func forgettingEverythingAsksAndOtherActionsDoNot() async throws {
     let tool = MemoryTools.make(try tempStore().0)
-    #expect(tool.classify(args(#"{"action":"forget_all"}"#)) == .outward(.delete, summary: "Forget everything I remember about you?"))
+    #expect(tool.classify(args(#"{"action":"forget_all"}"#)) == .outward(.delete, summary: "Do you really want me to forget everything I know about you? It's a clean slate, and I can't get it back."))
     #expect(tool.classify(args(#"{"action":"remember","text":"x"}"#)) == .observe)
 }
 

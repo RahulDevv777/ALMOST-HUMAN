@@ -125,7 +125,7 @@ public enum SkillTools {
             classify: { a in
                 switch a["action"]?.stringValue {
                 case "list": return .observe
-                case "forget": return .outward(.delete, summary: "Move the skill \"\(a["name"]?.stringValue ?? "")\" to the Trash?")
+                case "forget": return .outward(.delete, summary: "Shall I put the \"\(a["name"]?.stringValue ?? "")\" routine you taught me in the Bin?")
                 default: return .act
                 }
             },

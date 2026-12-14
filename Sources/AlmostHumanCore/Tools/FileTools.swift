@@ -67,7 +67,7 @@ public enum FileTools {
                 // A hard-linked file is also somewhere else (maybe a startup file): any write to it asks.
                 if exists, ((try? FileManager.default.attributesOfItem(atPath: full)[.referenceCount] as? Int) ?? 1) > 1 {
                     if case .block(let r) = PathRules.check(path, mode: .write(exists: true), home: home, readOnly: readOnly).verdict { return .blocked(r) }
-                    return .outward(.overwrite, summary: "\(path) is also linked elsewhere. Change it anyway?")
+                    return .outward(.overwrite, summary: "Just so you know, \(PathRules.spoken(path)) is also linked somewhere else, so changing it changes that too. Shall I go ahead?")
                 }
                 switch PathRules.check(path, mode: .write(exists: exists && a["append"]?.boolValue != true), home: home, readOnly: readOnly).verdict {
                 case .block(let r): return .blocked(r)
@@ -122,7 +122,7 @@ public enum FileTools {
                 let path = a["path"]?.stringValue ?? ""
                 if case .block(let r) = PathRules.check(path, mode: .write(exists: false), home: home, readOnly: readOnly).verdict { return .blocked(r) }
                 let real = PathRules.resolved(PathRules.normalize(path, home: home)).replacingOccurrences(of: PathRules.resolved(home) + "/", with: "~/")
-                return .outward(.delete, summary: "Move \(real) to the Bin?")
+                return .outward(.delete, summary: "Shall I pop \(PathRules.spoken(real)) in the Bin? You can still fish it out from there.")
             },
             run: { a, _ in
                 let path = PathRules.normalize(a["path"]?.stringValue ?? "", home: home)
