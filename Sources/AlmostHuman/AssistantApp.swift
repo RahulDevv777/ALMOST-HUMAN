@@ -1,3 +1,4 @@
+import os
 import AVFoundation
 import Combine
 import SwiftUI
@@ -35,6 +36,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cornerWatch: AnyCancellable?
 
     /// Puts up the notch pill, the orb, or neither.
+    private func makePill() -> NotchPanel {
+        NotchPanel(assistant: model.coordinator) { [weak presence] in presence?.pinned = true }
+    }
+
+    private var pillCheck: DispatchWorkItem?
+    /// The pill looks after itself: if it should be on screen and isn't, its window is thrown away for a new one.
+    private func checkPillSoon() {
+        pillCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in
+            guard let self, let lost = self.notch, lost.isLost else { return }
+            Logger(subsystem: "ai.almosthuman.app", category: "pill").notice("pill window lost: making a new one")
+            lost.orderOut(nil)
+            self.notch = self.makePill()
+            self.showPresence()
+        }
+        pillCheck = check
+        // Long enough for a window just ordered in to be listed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: check)
+    }
+
     private func showPresence() {
         guard let panel, let notch else { return }
         let m = model, state = m.coordinator.state
@@ -109,8 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let presence = self.presence
         m.board.shown = { [weak presence] up in presence?.boardUp = up }
         m.cards.shown = { [weak presence] up in presence?.cardUp = up }
-        let notch = NotchPanel(assistant: m.coordinator) { [weak presence] in presence?.pinned = true }
-        self.notch = notch
+        self.notch = makePill()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPillSoon() }
+        }
         let changes: [AnyPublisher<Void, Never>] = [
             m.coordinator.$state.map { _ in () }.eraseToAnyPublisher(),
             m.coordinator.$micReady.map { _ in () }.eraseToAnyPublisher(),
@@ -128,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let cue = Cue.on(wasAwake: self.wasAwake, isAwake: awake, enabled: m.config.voice.sounds) { self.chime.play(cue) }
             self.wasAwake = awake
         }
-        presenceWatch = Publishers.MergeMany(changes).receive(on: DispatchQueue.main).sink { [weak self] in self?.showPresence() }
+        presenceWatch = Publishers.MergeMany(changes).receive(on: DispatchQueue.main).sink { [weak self] in self?.showPresence(); self?.checkPillSoon() }
         let corner = OverlayPanel(content: AgentCornerView(model: m))
         self.corner = corner
         // After the change has been drawn, so the panel is sized to what is in it now.

@@ -226,6 +226,9 @@ final class NotchPanel: NSPanel {
     /// It sits over the menu bar on purpose: don't let AppKit push it below.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
+    /// Meant to be showing, but the window server has it nowhere.
+    var isLost: Bool { wanted && !Panels.isOnScreen(self) }
+
     /// Grows out of the notch.
     func grow() {
         wanted = true
