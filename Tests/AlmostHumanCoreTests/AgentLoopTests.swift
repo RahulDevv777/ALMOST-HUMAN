@@ -607,3 +607,9 @@ func anythingButAPlainSuccessGoesBackToTheBrain(_ kind: String) async {
     _ = await run(l, "explain how a bicycle works")
     #expect(m.requests.map(\.reasoning) == ["none", "low"])
 }
+
+// 2026-12-16: a silent main brain is passed over after 4 s (it was 8), when another brain is waiting.
+@Test func aSilentBrainIsPassedOverAfterFourSeconds() {
+    #expect(LoopLimits().firstWordTimeout == .seconds(4))
+    #expect(LoopLimits().stepTimeout == .seconds(20))   // the last brain left still gets the full wait
+}

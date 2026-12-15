@@ -37,8 +37,9 @@ public struct LoopLimits: Sendable {
     public var stepTimeout: Duration = .seconds(20)
     /// A model that has said nothing at all after this long is passed over at once, but only when another model is
     /// waiting to take over. The last one left gets the full `stepTimeout`. Healthy models start within about 2 s;
-    /// the free cloud ones sometimes sit silent for 20 s when busy (2026-12-15).
-    public var firstWordTimeout: Duration = .seconds(8)
+    /// the free cloud ones sometimes sit silent for 20 s when busy (2026-12-15). 4 s since 2026-12-16 (owner's OK): the
+    /// main brain sat silent 6 to 9 s five times in a quarter of an hour while the second one starts in about 1 s.
+    public var firstWordTimeout: Duration = .seconds(4)
     /// The longest one request may take before Almost Human stops and tells the owner where she got to.
     public var turnBudget: Duration = .seconds(90)
     /// Steps in a row where everything failed before Almost Human stops and says what's in the way.

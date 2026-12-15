@@ -8,6 +8,11 @@ import Foundation
 /// `wait` seconds; anything else (no key, busy, filtered, refused) is a quiet no with a reason for the log. Each
 /// picture is kept on disk by what it shows, so the same thing is never asked for twice.
 public actor BoardPictures {
+    /// Off (owner, 2026-12-16): the only image model on NVIDIA's free tier for this key, FLUX.2 klein 4B, took 33 to
+    /// 67 s a picture and filtered even a plain elephant line drawing, and each try spends the allowance the brain
+    /// needs. The board uses its drawing library only. Turn on again only for a model measured fast and working.
+    public static let enabled = false
+
     public static let endpoint = URL(string: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b")!
 
     public enum Outcome: Equatable, Sendable {
@@ -63,8 +68,8 @@ public actor BoardPictures {
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Only fields the service accepts (it refuses unknown ones); 1024 × 1024 is its one size, 4 steps its most.
-        let body: [String: Any] = ["prompt": prompt(subject), "mode": "Image Generation", "steps": 4, "seed": 0]
+        // Only fields the service accepts: it refused "mode" and "seed" (422, 2026-12-16), whatever its docs say.
+        let body: [String: Any] = ["prompt": prompt(subject), "steps": 4]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let request = req
         return await withTaskGroup(of: Outcome.self) { group in

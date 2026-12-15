@@ -88,8 +88,7 @@ private func scratch() -> URL {
     let req = try #require(fake.requests.first)
     #expect(req.url == BoardPictures.endpoint)
     let body = try #require(req.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
-    #expect(Set(body.keys) == ["prompt", "mode", "steps", "seed"])   // the service refuses fields it doesn't know
-    #expect(body["mode"] as? String == "Image Generation")
+    #expect(Set(body.keys) == ["prompt", "steps"])   // the service refused "mode" and "seed" (422, 2026-12-16)
     #expect(BoardPictures.endpoint.absoluteString.hasSuffix("/flux.2-klein-4b"))   // FLUX.1 schnell answers 410 since 2026-12-06
     #expect((body["prompt"] as? String)?.contains("line drawing of an elephant") == true)
     try? FileManager.default.removeItem(at: folder)
@@ -108,4 +107,9 @@ private func scratch() -> URL {
     let slow = await BoardPictures(transport: SlowTransport(), key: { "k" }, folder: folder, wait: 0.3).picture(of: "elephant")
     #expect(slow == .none(why: "image model took over 0 s"))
     #expect(Date().timeIntervalSince(started) < 2)
+}
+
+// 2026-12-16: a minute a picture, and a plain elephant filtered: the board doesn't ask for pictures until a model works.
+@Test func boardPicturesAreOffUntilAModelWorks() {
+    #expect(!BoardPictures.enabled)
 }

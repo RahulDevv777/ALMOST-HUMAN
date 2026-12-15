@@ -42,9 +42,21 @@ public struct KeyCombo: Sendable, Equatable {
     public static let keys: Set<String> = Set("abcdefghijklmnopqrstuvwxyz0123456789".map(String.init))
         .union(["return", "enter", "tab", "escape", "esc", "space", "delete", "backspace", "up", "down", "left", "right",
                 "pageup", "pagedown", "home", "end"] + (1...12).map { "f\($0)" })
+        // Punctuation, for shortcuts like cmd+[ (Back), cmd+] (Forward), cmd+, (Settings), cmd+= and cmd+- (zoom).
+        .union(["[", "]", ",", ".", "-", "=", "/", ";", "'", "\\", "`"])
+
+    /// Punctuation said as a word, and "+" (cmd++ zooms like cmd+=).
+    static let named: [String: String] = ["leftbracket": "[", "rightbracket": "]", "comma": ",", "period": ".", "dot": ".",
+                                           "minus": "-", "hyphen": "-", "equals": "=", "equal": "=", "plus": "=", "+": "=",
+                                           "slash": "/", "semicolon": ";", "quote": "'", "apostrophe": "'", "backslash": "\\",
+                                           "backtick": "`", "grave": "`"]
 
     public static func parse(_ s: String) -> KeyCombo? {
-        let parts = s.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init)
+        var text = s.lowercased().replacingOccurrences(of: " ", with: "")
+        if text.hasSuffix("++") { text = String(text.dropLast()) + "plus" }   // "cmd++"
+        var parts = text.split(separator: "+").map(String.init)
+        if text == "+" { parts = ["+"] }
+        if let last = parts.last, let key = named[last] { parts[parts.count - 1] = key }
         guard let last = parts.last, keys.contains(last) else { return nil }
         var k = KeyCombo(key: last)
         for m in parts.dropLast() {
@@ -105,6 +117,11 @@ public struct StepRunner: Sendable {
         return value.lowercased().components(separatedBy: want).count - 1
     }
 
+    /// cmd+q: the app quits.
+    static func quits(_ combo: String) -> Bool {
+        KeyCombo.parse(combo).map { $0.cmd && $0.key == "q" && !$0.shift && !$0.option && !$0.ctrl } ?? false
+    }
+
     static func opensNew(_ combo: String) -> Bool {
         KeyCombo.parse(combo).map { $0.cmd && ["n", "t"].contains($0.key) } ?? false
     }
@@ -116,9 +133,22 @@ public struct StepRunner: Sendable {
         var done: [String] = []
         var unverified = false
         var app = target
+        var quit = false
         func finish(_ status: ToolStatus, _ problem: String?) async -> ToolResult {
             var lines = ["In \(app): " + (done.isEmpty ? "nothing done yet." : done.joined(separator: ", ") + ".")]
             if let problem { lines.append("Stopped: \(problem)") }
+            // An app takes a moment to quit; read too soon it still showed its window, and she quit it again
+            // (2026-12-16). Wait up to 2 s for it to go, and say so plainly.
+            if quit, problem == nil {
+                for _ in 0..<8 {
+                    if (try? await driver.window(target)) == nil {
+                        lines.append("\(app) has quit. It's closed now: nothing more to do.")
+                        return ToolResult(status: status, text: lines.joined(separator: "\n"))
+                    }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                lines.append("\(app) hasn't closed yet: it may be asking something. Look at what it shows before pressing anything again.")
+            }
             if let w = try? await driver.window(target) {
                 let r = UITree.controls(from: w.root)
                 lines.append("Now showing:\n" + UITree.describe(r.controls, text: r.text, truncated: r.truncated, maxTextChars: 3000))
@@ -147,6 +177,7 @@ public struct StepRunner: Sendable {
                 if rules != nil, HandRules.presses(combo) { return await finish(.failed, "\(app) has no window, so I didn't press \(combo).") }
                 do { try await driver.key(combo) } catch { return await finish(.failed, error.localizedDescription) }
                 done.append("pressed \(combo)")
+                if Self.quits(combo) { quit = true }
                 continue
             } catch {
                 return await finish(.failed, error.localizedDescription)
@@ -248,6 +279,7 @@ public struct StepRunner: Sendable {
                     // A new document or tab takes a moment to get the cursor; typing at once can hit the old one.
                     if Self.opensNew(combo) { try await Task.sleep(for: .milliseconds(700)) }
                     done.append("pressed \(combo)")
+                    if Self.quits(combo) { quit = true }
                 case .type:
                     guard let text = step.text else { return await finish(.failed, "type needs text.") }
                     if let why = await needFront() { return await finish(.failed, why) }

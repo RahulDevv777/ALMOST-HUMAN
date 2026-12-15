@@ -187,3 +187,28 @@ private final class Touches: @unchecked Sendable {
     #expect(seen.all == [name.frame!, ok.frame!, CGRect(x: 32, y: 42, width: 16, height: 16)])   // a key press has no spot
     #expect(ok.pressed == 1)
 }
+
+// 2026-12-16: "go back" in Safari pressed cmd+[ and the hands didn't know the key.
+@Test func punctuationShortcutsArePressable() {
+    for (combo, key) in [("cmd+[", "["), ("cmd+]", "]"), ("cmd+,", ","), ("cmd+.", "."), ("cmd+=", "="), ("cmd+-", "-"),
+                         ("cmd++", "="), ("cmd+plus", "="), ("cmd+shift+/", "/"), ("cmd+leftbracket", "["), ("cmd+`", "`")] {
+        let k = KeyCombo.parse(combo)
+        #expect(k?.key == key && k?.cmd == true, "\(combo)")
+        #expect(MacDriver.keyCodes[key] != nil, "\(key)")
+    }
+    #expect(KeyCombo.parse("cmd+shift+/")?.shift == true)
+    // Every key the parser accepts can be pressed.
+    for key in KeyCombo.keys { #expect(MacDriver.keyCodes[key] != nil, "\(key)") }
+}
+
+// 2026-12-16: "close Safari" pressed cmd+q, read the window while Safari was still going, and pressed it again.
+@Test func quittingAnAppSaysItHasQuit() async {
+    let d = FakeDriver([win([FakeNode("AXButton", title: "Reload")])]); d.appName = "Safari"; d.quitsOn = "cmd+q"
+    let r = await StepRunner(driver: d).run([step(#"{"do":"key","key":"cmd+q"}"#)], target: "Safari")
+    #expect(r.status == .ok)
+    #expect(r.text.contains("Safari has quit") && !r.text.contains("Now showing"), "\(r.text)")
+    // Other keys read the window as before.
+    let other = FakeDriver([win([FakeNode("AXButton", title: "Reload")])]); other.appName = "Safari"
+    let n = await StepRunner(driver: other).run([step(#"{"do":"key","key":"cmd+n"}"#)], target: "Safari")
+    #expect(!n.text.contains("has quit") && n.text.contains("Now showing"))
+}

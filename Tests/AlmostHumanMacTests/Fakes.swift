@@ -183,7 +183,9 @@ final class FakeDriver: AppDriver, @unchecked Sendable {
     var frontName: String?
     func frontApp() async -> String? { frontName ?? appName }
     func bringToFront(_ app: String) async -> Bool { front }
-    func key(_ combo: String) async throws { keys.append(combo) }
+    /// A key that quits the app: after it, reading the window fails as for a closed app.
+    var quitsOn: String?
+    func key(_ combo: String) async throws { keys.append(combo); if combo == quitsOn { windowError = NoWindowError(app: appName) } }
     func type(_ text: String) async throws { typed.append(text); focus?.value = (focus?.value ?? "") + onType(text) }
     func scroll(_ direction: String, amount: Int, in frame: CGRect?) async throws {}
     func click(at point: CGPoint) async throws { clicks.append(point) }
