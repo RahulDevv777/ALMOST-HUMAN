@@ -50,3 +50,19 @@ import Testing
     #expect(spoken.contains("never report like a machine"))
     #expect(!Persona.systemPrompt(PersonaSettings(), ownerName: "Alex", platform: "", voice: false).contains("never report like a machine"))
 }
+
+// Owner, 2026-12-15: "it should talk like a real human, not like a coding bot. There should be an ending phrase."
+@Test(arguments: [("Certainly!", ""), ("Sure, I can help with that.", ""), ("Task completed successfully.", "Done."),
+                  ("Let me check that for you.", ""), ("As an AI, I don't have feelings.", "I don't have feelings."),
+                  ("Done, it's in your calendar.", "Done, it's in your calendar."), ("Of course you can.", "Of course you can.")])
+func machineLinesBecomeHuman(_ said: String, _ spoken: String) {
+    #expect(SpeechText.clean(said) == spoken)
+}
+
+@Test func sheReportsBackLikeAnAssistantAndDoesNotAskTwice() {
+    let p = Persona.systemPrompt(PersonaSettings(), ownerName: "Alex", platform: "", voice: true)
+    #expect(p.contains("Anything else?"))
+    #expect(p.contains("the app itself asks"))
+    #expect(p.contains("Saying what?"))
+    #expect(!p.contains("is a draft until"))
+}

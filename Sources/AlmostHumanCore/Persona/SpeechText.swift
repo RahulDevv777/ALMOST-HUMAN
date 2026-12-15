@@ -8,7 +8,29 @@ public enum SpeechText {
         t = t.replacingOccurrences(of: #"https?://\S+"#, with: "the link", options: .regularExpression)
         t = t.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
         t = t.replacingOccurrences(of: #"(?m)^\s*(#+|[-*•]|\d+[.)])\s+"#, with: "", options: .regularExpression)
-        return t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        t = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return human(t)
+    }
+
+    /// Lines only software says, never a person (owner, 2026-12-15: "it should talk like a real human, not like a
+    /// coding bot"). A whole sentence of filler is dropped; a machine report becomes what a person would say.
+    static func human(_ sentence: String) -> String {
+        let fillers = [#"^(certainly|absolutely|of course)[!.]?$"#, #"^sure,? i can help( you)? with that[.!]?$"#,
+                       #"^let me (check|see|look into) (that|this)( for you)?[.!]?$"#, #"^i('ll| will) (now )?(proceed|execute|perform)\b.*$"#,
+                       #"^(processing|working on it)\.{0,3}$"#]
+        let lower = sentence.lowercased()
+        if fillers.contains(where: { lower.range(of: $0, options: .regularExpression) != nil }) { return "" }
+        let reports: [(String, String)] = [(#"^task (completed|complete|done)( successfully)?[.!]?$"#, "Done."),
+                                           (#"^(the )?(action|operation|request) (was|has been) (completed|successful|executed)( successfully)?[.!]?$"#, "Done."),
+                                           (#"^as an ai( language model)?,\s*"#, "")]
+        var t = sentence
+        for (pattern, plain) in reports {
+            if let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                t = t.replacingCharacters(in: r, with: plain)
+                if let first = t.first, plain.isEmpty { t = first.uppercased() + t.dropFirst() }
+            }
+        }
+        return t
     }
 }
 
