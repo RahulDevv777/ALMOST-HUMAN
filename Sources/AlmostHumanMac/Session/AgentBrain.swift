@@ -86,7 +86,14 @@ public final class AgentBrain: Brain, @unchecked Sendable {
     public func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
         let pending: String? = lock.withLock { defer { lastQuestion = nil }; return lastQuestion }
         if let line = await lock.withLock({ intercept })?(text) {
-            lock.withLock { lastQuestion = Self.question(in: line) }
+            lock.withLock {
+                lastQuestion = Self.question(in: line)
+                // A question she asked without the brain still belongs to the talk, or the answer arrives with no request
+                // ("set a reminder" → "What should it say?" → "Apples are white" was explained, not saved; owner 2026-12-15).
+                if lastQuestion != nil {
+                    (older, history) = Self.tidied(older: older, recent: history + [.user(text), .assistant(line)], max: maxHistory, keep: olderKept)
+                }
+            }
             if !line.isEmpty { onEvent(.text(line)) }
             return TurnOutcome(messages: [], finalText: line, status: .completed)
         }
@@ -109,7 +116,7 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         await learner?.turnStarted()
         if !howTo.isEmpty { await learner?.noteKnowHow("used", turn: n) }
         let since: [String] = lock.withLock { defer { notes = [] }; return notes }
-        let answering = pending.map { ["answering: you had just asked them «\($0)». What they say now is their answer to it, unless it is plainly a new request: act on it as that answer."] } ?? []
+        let answering = pending.map { ["answering: you had just asked them «\($0)». What they say now is their answer to it, unless it is plainly a new request: act on it as that answer, don't explain it."] } ?? []
         let state = StateBlock.render(now: Date(), timeZone: .current, frontApp: front, actionsEnabled: acts, extra: remembered + (notebook?.ruleLines() ?? []) + since + answering)
         let user = ChatMessage.user("\(state)\n\(text)", images: image.map { [$0] } ?? [])
         let memory = self.memory

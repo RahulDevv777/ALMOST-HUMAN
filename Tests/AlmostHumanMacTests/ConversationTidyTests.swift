@@ -114,3 +114,17 @@ private final class Asking: ModelClient, @unchecked Sendable {
     #expect(second.contains("answering: you had just asked them «Sure. What should the reminder say?»") && second.hasSuffix("Buy apples."))
     #expect(!third.contains("answering:"))
 }
+
+@Test func aQuestionAskedWithoutTheBrainStaysInTheTalk() async {
+    // Owner, 2026-12-15: "set a reminder" was asked about in code, so the brain never saw the request, and the answer was explained.
+    let model = Asking()
+    let loop = AgentLoop(router: Router(config: RoutingConfig(main: ModelRef("fake:m")!)), client: { _ in model },
+                         registry: ToolRegistry([]), gate: { SafetyGate(settings: SafetySettings()) }, confirmer: NoYes())
+    let brain = AgentBrain(loop: loop, system: "", actionsEnabled: true, screen: FakeScreen())
+    brain.setIntercept { $0 == "Set a reminder" ? "Sure. What should the reminder say?" : nil }
+    _ = await brain.reply(to: "Set a reminder", image: nil) { _ in }
+    _ = await brain.reply(to: "Apples are white.", image: nil) { _ in }
+    let sent = model.requests[0].messages.map(\.text)
+    #expect(sent.contains { $0.hasSuffix("Set a reminder") } && sent.contains("Sure. What should the reminder say?"))
+    #expect(sent.last!.contains("answering: you had just asked them «Sure. What should the reminder say?»"))
+}
