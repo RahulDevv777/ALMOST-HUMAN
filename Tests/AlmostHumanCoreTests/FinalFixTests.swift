@@ -28,3 +28,17 @@ func aWholeRequestIsNotStopped(_ words: String) {
                              afterMinutes: nil, turn: 1, now: Date())
     }
 }
+
+@Test(arguments: ["Set a reminder", "can you set a reminder for me", "Add a new reminder please.", "I want you to create a reminder"])
+func aBareReminderRequestIsAskedWhatItShouldSay(_ s: String) { #expect(BrokenOff.question(s) == "Sure. What should the reminder say?") }
+
+@Test(arguments: ["set a reminder to call Alex at 5", "what is a reminder?", "delete the reminder"])
+func aWholeReminderRequestIsNotAskedAgain(_ s: String) { #expect(BrokenOff.question(s) == nil) }
+
+@Test func aNameEndingInASpaceIsPointedOut() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sp-\(UUID().uuidString)").path
+    try FileManager.default.createDirectory(atPath: dir + "/Shop App ", withIntermediateDirectories: true)
+    let list = try #require(FileTools.make(home: dir).first { $0.name == "list_files" })
+    let r = try await list.run(.object(["dir": .string(dir)]), ToolContext(turn: 1, callID: "c"))
+    #expect(r.text.contains("Shop App / (its name ends with a space"))
+}

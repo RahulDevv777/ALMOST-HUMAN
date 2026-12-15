@@ -46,7 +46,10 @@ public enum FileTools {
                 }
                 let names = items.map { u -> String in
                     let folder = (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    return u.lastPathComponent + (folder == true ? "/" : "")
+                    let name = u.lastPathComponent
+                    // A name ending in a space looks like one without it; say so, or commands miss it (owner's log, 2026-12-15).
+                    let spaced = name != name.trimmingCharacters(in: .whitespaces) ? " (its name ends with a space: quote it exactly)" : ""
+                    return name + (folder == true ? "/" : "") + spaced
                 }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 if names.isEmpty { return .ok("The folder is empty.") }
                 var lines = Array(names.prefix(maxEntries))

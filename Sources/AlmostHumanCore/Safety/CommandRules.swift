@@ -83,6 +83,8 @@ public enum CommandRules {
 
     static let deleteWords: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm", "trash", "dd", "truncate", "-delete", "--delete",
                                           "--delete-after", "--delete-before", "--remove-source-files", "uninstall", "rmtree", "delete"]
+    /// Commands that only measure or name files, never print what is inside them.
+    static let measuring: Set<String> = ["du", "ls", "wc", "stat", "file", "md5", "shasum", "basename", "dirname", "echo", "printf", "mdls", "test"]
     static let shells: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"]
     static let interpreters: Set<String> = ["python", "python3", "perl", "ruby", "node", "php", "osascript", "lua"]
 
@@ -93,7 +95,7 @@ public enum CommandRules {
         if !tokens.isDisjoint(with: deleteWords) { out.insert(.delete) }
         let bare = unquoted(command)
         // Fed through a pipe into a shell or a language: what runs isn't on the line.
-        let runners = (shells.union(interpreters).union(["eval", "source", "xargs"])).joined(separator: "|")
+        let runners = (shells.union(interpreters).union(["eval", "source"])).joined(separator: "|")
         if bare.range(of: #"\|\s*(env\s+|exec\s+|command\s+|nice\s+)*(/[^\s]*/)?("# + runners + #")(\s|$)"#, options: .regularExpression) != nil { out.insert(.unreadable) }
         if bare.contains("<(") || bare.contains(">(") { out.insert(.unreadable) }
         // A bracket stuck to a word is a zsh glob qualifier, which can run code ("ls x(+cmd)").
@@ -111,7 +113,11 @@ public enum CommandRules {
             if (shells.contains(name) || interpreters.contains(name)) && args.isEmpty { out.insert(.unreadable) }
             switch name {
             case "mail", "mailx", "sendmail", "mutt": out.insert(.send)
-            case "eval", "source", ".", "xargs": out.insert(.unreadable)
+            case "eval", "source", ".": out.insert(.unreadable)
+            case "xargs":
+                // Run on every name it's given: fine for a command that only measures, not one that prints what's inside.
+                let run = args.enumerated().first { i, a in !a.hasPrefix("-") && !(i > 0 && ["-n", "-I", "-P", "-L", "-s", "-d", "-E"].contains(args[i - 1])) }?.element
+                if !measuring.contains(run.map { ($0 as NSString).lastPathComponent } ?? "") { out.insert(.unreadable) }
             case _ where shells.contains(name):
                 // "bash -c '…'" is judged by its words (above); a script file can't be read first.
                 if !args.contains("-c"), args.contains(where: { !$0.hasPrefix("-") }) { out.insert(.unreadable) }
@@ -125,7 +131,10 @@ public enum CommandRules {
                 if tokens.contains("send") || tokens.contains("reply") || tokens.contains("forward") { out.insert(.send) }
                 if tokens.contains("script") { out.insert(.unreadable) }
             case "find":
-                if args.contains(where: { ["-exec", "-execdir", "-ok", "-okdir"].contains($0) }) { out.insert(.unreadable) }
+                for (i, a) in args.enumerated() where ["-exec", "-execdir", "-ok", "-okdir"].contains(a) {
+                    let run = i + 1 < args.count ? (args[i + 1] as NSString).lastPathComponent : ""
+                    if !measuring.contains(run) { out.insert(.unreadable) }
+                }
             case "git":
                 let all = Set(args)
                 if all.contains("push") { out.insert(.send) }

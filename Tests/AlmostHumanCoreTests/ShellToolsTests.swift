@@ -25,7 +25,8 @@ private func room() -> String {
               "cd \"$HOME/Desktop/Project\" && find . -maxdepth 3 \\( -name \"__pycache__\" -o -name \".DS_Store\" \\) | head -40",
               "git status --short | head -20 && ls -d .git", "killall Safari", "chmod 644 a.txt", "defaults write com.example.app x -bool true",
               "cp a.txt b.txt", "mv a.txt Notes/", "mkdir -p Old && touch new.txt", "curl -o page.html https://example.com", "pip install x", "npm install",
-              "cd ~/Desktop", "sleep 1 &", "python3 -c 'print(1 + 1)'", "echo x >> log.txt", "echo hi > fresh.txt", "open -a Safari", "file -C -m magic"] {
+              "cd ~/Desktop", "sleep 1 &", "python3 -c 'print(1 + 1)'", "echo x >> log.txt", "echo hi > fresh.txt", "open -a Safari", "file -C -m magic",
+              "cd ~/Desktop && find . -maxdepth 1 -type d -name \"AH*\" -exec du -sh {} \\;", "find . -name '*.png' | xargs -n 10 du -sh"] {
         #expect(CommandRules.classify(c, folder: h + "/Desktop/Project", home: h) == .act, "\(c)")
     }
 }
