@@ -55,10 +55,11 @@ func aTopicCannotLeaveTheFolderOrBeEmpty(_ topic: String) async throws {
     #expect(lessons.list().isEmpty)
 }
 
-@Test func sheAsksBeforeSavingAfterAnExplanation() {
+// Changed by the owner 2026-12-15 ("no question backs"): she no longer offers to save; she saves when asked.
+@Test func sheSavesWhenAskedAndNeverOffersAfterAnExplanation() {
     let rule = Lessons.rule("Sam")
-    #expect(rule.contains("Should I save this as a note?"))
-    #expect(rule.contains("save_lesson"))
+    #expect(!rule.contains("Should I save this as a note?") && rule.contains("Don't offer to save"))
+    #expect(rule.contains("save_lesson") && rule.contains("asks to save"))
     let prompt = Persona.systemPrompt(PersonaSettings(), ownerName: "Sam", platform: "", voice: true)
-    #expect(prompt.contains("Should I save this as a note?"))
+    #expect(!prompt.contains("Should I save this as a note?"))
 }

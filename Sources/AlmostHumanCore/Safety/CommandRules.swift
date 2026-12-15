@@ -53,22 +53,23 @@ public enum CommandRules {
                 if case .block(let r) = PathRules.check(path, mode: .read, home: home).verdict { return .blocked(r) }
                 if w.contains(where: { "*?[{".contains($0) }), let why = wildcardReachesSecrets(w, base: base, home: home) { return .blocked(why) }
             }
-            if let first = words.first, elevate.contains((first as NSString).lastPathComponent) {
+            if let first = program(words).first, elevate.contains((first as NSString).lastPathComponent) {
                 return .blocked("I don't run commands as administrator. Run that one yourself.")
             }
             if words.first == "security", words.contains(where: { $0.hasPrefix("find-") && $0.hasSuffix("-password") || $0 == "dump-keychain" }) {
                 return .blocked("That reads saved passwords, so I don't run it.")
             }
-            if let name = words.first, searchesTooMuch(name, Array(words.dropFirst()), base: base, home: home) {
+            let run = program(words)
+            if let name = run.first, searchesTooMuch(name, Array(run.dropFirst()), base: base, home: home) {
                 return .blocked("That would search through your whole home folder, key files too. Tell me which folder to look in.")
             }
         }
         // Nothing is ever written into a protected place, even added to the end (a login file runs at every start).
+        let dirs = places(pieces, base: base, home: home)
         for t in writeTargets(command, pieces: pieces) + appendTargets(command) {
-            let w = expand(t, home: home)
-            let path = PathRules.normalize(w.hasPrefix("/") ? w : base + "/" + w, home: home)
-            if path == "/dev/null" { continue }
+            for path in resolve(t, in: dirs, home: home) where path != "/dev/null" {
             if case .block(let r) = PathRules.check(path, mode: .write(exists: FileManager.default.fileExists(atPath: path)), home: home).verdict { return .blocked(r) }
+            }
         }
         // Commands run inside this one are judged like it.
         for inner in innerCommands(command) where !inner.isEmpty {
@@ -81,6 +82,44 @@ public enum CommandRules {
         return needs.isEmpty ? .act : .outward(.riskyCommand, summary: question(command, needs))
     }
 
+    /// Words that only run the next one ("env FOO=1 nohup python3 x.py" runs python3).
+    static let wrappers: Set<String> = ["env", "nohup", "nice", "time", "timeout", "gtimeout", "caffeinate", "exec", "command", "builtin", "stdbuf", "arch", "xcrun"]
+    static func program(_ words: [String]) -> [String] {
+        var w = words[...]
+        while let first = w.first, wrappers.contains((first as NSString).lastPathComponent) {
+            let name = (first as NSString).lastPathComponent
+            w = w.dropFirst()
+            // Their own flags and values: "nice -n 5", "timeout 10", "env A=1", "arch -arm64".
+            while let a = w.first, a.hasPrefix("-") || a.contains("=") && !a.hasPrefix("/") || ((name == "timeout" || name == "gtimeout") && Double(a.trimmingCharacters(in: CharacterSet(charactersIn: "smhd"))) != nil) {
+                w = w.dropFirst()
+                if ["-n", "-u", "-t", "-s", "-k", "-w"].contains(a), let v = w.first, !v.hasPrefix("-") , name != "command" { w = w.dropFirst() }
+            }
+        }
+        return Array(w)
+    }
+    /// Folders a command moves into with cd, so "cd X && echo hi > notes.txt" is judged in X too.
+    static func places(_ pieces: [[String]], base: String, home: String) -> [String] {
+        var out = [base]
+        for words in pieces {
+            let p = program(words)
+            guard p.first == "cd" || p.first == "pushd", let d = p.dropFirst().first(where: { !$0.hasPrefix("-") }) else { continue }
+            let w = expand(d, home: home)
+            out.append(PathRules.normalize(w.hasPrefix("/") ? w : base + "/" + w, home: home))
+        }
+        return out
+    }
+    /// Where a name can land: as given if absolute, else in the folder and each folder cd went to.
+    static func resolve(_ t: String, in places: [String], home: String) -> [String] {
+        let w = expand(t, home: home)
+        if w.hasPrefix("/") { return [PathRules.normalize(w, home: home)] }
+        return places.map { PathRules.normalize($0 + "/" + w, home: home) }
+    }
+    /// Programs run from a system folder; anything else given by its path is a script that can't be read first.
+    static let systemFolders = ["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/opt/homebrew/bin/", "/usr/local/bin/", "/System/"]
+    /// Tools that run a project's own code or install scripts.
+    static let projectRunners: Set<String> = ["make", "gmake", "npx", "bunx", "pnpx", "just", "rake", "gradle", "mvn"]
+    static let installers: Set<String> = ["npm", "yarn", "pnpm", "bun", "pip", "pip3", "pipx", "uv", "gem", "cargo", "go", "swift", "poetry", "composer"]
+    static let installVerbs: Set<String> = ["install", "i", "ci", "add", "run", "exec", "start", "test", "build", "x", "dlx", "sync"]
     static let deleteWords: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm", "trash", "dd", "truncate", "-delete", "--delete",
                                           "--delete-after", "--delete-before", "--remove-source-files", "uninstall", "rmtree", "delete"]
     /// Commands that only measure or name files, never print what is inside them.
@@ -100,16 +139,24 @@ public enum CommandRules {
         if bare.contains("<(") || bare.contains(">(") { out.insert(.unreadable) }
         // A bracket stuck to a word is a zsh glob qualifier, which can run code ("ls x(+cmd)").
         if bare.range(of: #"[^\s;|&(]\("#, options: .regularExpression) != nil, !bare.contains("$(") { out.insert(.unreadable) }
+        let dirs = places(pieces, base: base, home: home)
         for t in writeTargets(command, pieces: pieces) {
-            let w = expand(t, home: home)
-            let path = PathRules.normalize(w.hasPrefix("/") ? w : base + "/" + w, home: home)
-            if path != "/dev/null", FileManager.default.fileExists(atPath: path) { out.insert(.overwrite) }
+            for path in resolve(t, in: dirs, home: home) where path != "/dev/null" {
+                var folder: ObjCBool = false
+                // A folder is where a move lands, not something written over (the names inside are checked on their own).
+                if FileManager.default.fileExists(atPath: path, isDirectory: &folder), !folder.boolValue { out.insert(.overwrite) }
+            }
         }
-        for words in pieces {
-            guard let first = words.first else { continue }
+        for whole in split(withoutRedirects(command)) {
+            let words = program(whole)
+            guard let first = words.first else { if whole.count > 1 { out.insert(.unreadable) }; continue }
             let name = (first as NSString).lastPathComponent.lowercased()
             let args = Array(words.dropFirst())
             if first.hasPrefix("$") { out.insert(.unreadable) }
+            // A script given by its path ("./setup.sh", "~/Downloads/x.command"): what it does can't be read first.
+            if first.contains("/"), !systemFolders.contains(where: { expand(first, home: home).hasPrefix($0) }) { out.insert(.unreadable) }
+            if projectRunners.contains(name) { out.insert(.unreadable) }
+            if installers.contains(name), let verb = args.first(where: { !$0.hasPrefix("-") }), installVerbs.contains(verb) { out.insert(.unreadable) }
             if (shells.contains(name) || interpreters.contains(name)) && args.isEmpty { out.insert(.unreadable) }
             switch name {
             case "mail", "mailx", "sendmail", "mutt": out.insert(.send)
@@ -130,6 +177,9 @@ public enum CommandRules {
                 if tokens.contains("delete") || tokens.contains("trash") || tokens.contains("empty") { out.insert(.delete) }
                 if tokens.contains("send") || tokens.contains("reply") || tokens.contains("forward") { out.insert(.send) }
                 if tokens.contains("script") { out.insert(.unreadable) }
+                // "osascript file.scpt": a script file, not words on the line.
+                let lines = Set(args.indices.filter { $0 > 0 && args[$0 - 1] == "-e" })
+                if args.indices.contains(where: { !args[$0].hasPrefix("-") && !lines.contains($0) }) { out.insert(.unreadable) }
             case "find":
                 for (i, a) in args.enumerated() where ["-exec", "-execdir", "-ok", "-okdir"].contains(a) {
                     let run = i + 1 < args.count ? (args[i + 1] as NSString).lastPathComponent : ""
@@ -140,6 +190,9 @@ public enum CommandRules {
                 if all.contains("push") { out.insert(.send) }
                 if all.contains("clean") || all.contains("--hard") || (all.contains("branch") && (all.contains("-D") || all.contains("-d")))
                     || ((all.contains("checkout") || all.contains("restore")) && (all.contains(".") || all.contains("--")))
+                    // Putting a file back as it was throws away its changes; checking out a branch doesn't.
+                    || (all.contains("restore") && !all.contains("--staged"))
+                    || (all.contains("checkout") && args.contains(where: { a in !a.hasPrefix("-") && a != "checkout" && dirs.contains(where: { FileManager.default.fileExists(atPath: PathRules.normalize($0 + "/" + expand(a, home: home), home: home)) }) }))
                     || (all.contains("stash") && (all.contains("drop") || all.contains("clear"))) { out.insert(.delete) }
             case "gh":
                 if !args.contains(where: { ["view", "list", "status", "diff", "checks", "--version", "auth"].contains($0) }) || args.contains("create") || args.contains("comment") || args.contains("merge") { out.insert(.send) }
@@ -154,6 +207,15 @@ public enum CommandRules {
             case "sed", "perl":
                 if args.contains(where: { $0 == "-i" || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("i") && name == "sed") || $0.hasPrefix("-pi") || $0.hasPrefix("--in-place") }) { out.insert(.overwrite) }
             case "shutdown", "reboot", "halt", "poweroff": out.insert(.power)
+            case "crontab":
+                if args.contains(where: { $0.hasPrefix("-") && $0.contains("r") }) { out.insert(.delete) }
+                else if args.contains(where: { !$0.hasPrefix("-") }) || args.contains("-e") { out.insert(.unreadable) }
+            case "launchctl":
+                if args.contains(where: { ["load", "bootstrap", "submit", "kickstart"].contains($0) }) { out.insert(.unreadable) }
+                if args.contains(where: { ["unload", "bootout", "remove"].contains($0) }) { out.insert(.delete) }
+            case "mv":
+                // Into the Trash is deleting, the same as her own delete.
+                if let dest = args.last(where: { !$0.hasPrefix("-") }), expand(dest, home: home).contains("/.Trash") { out.insert(.delete) }
             case "diskutil":
                 if args.contains(where: { $0.lowercased().hasPrefix("erase") || $0.lowercased().hasPrefix("partition") || $0.lowercased() == "reformat" }) { out.insert(.delete) }
             case "open":
@@ -346,6 +408,27 @@ public enum CommandRules {
     }
 
     /// The command with quoted text blanked out, so separators inside quotes don't count.
+    /// The command with redirect targets ("> file", "2>/dev/null", "< in") blanked, so a file name isn't taken for a program.
+    static func withoutRedirects(_ command: String) -> String {
+        var out = Array(command)
+        let bare = Array(unquoted(command))
+        guard bare.count == out.count else { return command }
+        var i = 0
+        while i < bare.count {
+            let c = bare[i]
+            guard c == ">" || c == "<", !(i + 1 < bare.count && bare[i + 1] == "(") else { i += 1; continue }
+            if i > 0, bare[i - 1].isNumber || bare[i - 1] == "&" { out[i - 1] = " " }
+            var j = i
+            while j < bare.count, ">|&<".contains(bare[j]) || (j > i && bare[j].isNumber && bare[j - 1] == "&") { out[j] = " "; j += 1 }
+            // "2>&1" points at another output, not a file: the word after it is the command's own.
+            if j > i, bare[j - 1].isNumber { i = j; continue }
+            while j < bare.count, bare[j] == " " || bare[j] == "\t" { j += 1 }
+            while j < bare.count, !" \t;|&<>()\n".contains(bare[j]) { out[j] = " "; j += 1 }
+            i = j
+        }
+        return String(out)
+    }
+
     static func unquoted(_ command: String) -> String {
         var out = "", quote: Character?, escaped = false
         for c in command {

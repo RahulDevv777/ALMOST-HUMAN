@@ -10,10 +10,10 @@ public struct Lessons: Sendable {
 
     public init(home: String) { self.home = home }
 
-    /// For her instructions: ask after every explanation, save only on a yes.
+    /// For her instructions: save only when asked; never end an explanation with an offer (owner, 2026-12-15: no questions back).
     public static func rule(_ owner: String) -> String {
-        "- After you finish explaining or teaching something (anything you drew), end with exactly this question: \"Should I save this as a note?\" (in a lesson with more topics: \"Should I save this as a note before we go on?\"). "
-            + "If \(owner) says yes, call save_lesson once with detailed notes of everything you just explained, then say only \"Saved.\" If they say no or move on, don't save and don't ask again for that explanation. Never save without their yes."
+        "- Don't offer to save an explanation and don't end an answer with a question back. "
+            + "When \(owner) asks to save or keep what you explained (\"save that as a note\", \"make a note of this\"), call save_lesson once with detailed notes of everything you just explained, then say only \"Saved.\" Never save without their asking."
     }
 
     public struct Item: Sendable, Equatable {
@@ -41,7 +41,7 @@ public struct Lessons: Sendable {
         ToolSpec(
             declaration: ToolDeclaration(
                 name: "save_lesson",
-                description: "Save what you just explained as a lesson note, only after the owner said yes to \"Should I save this as a note?\". topic: a short name (e.g. Python classes); the same topic adds to the same note. note: detailed notes in markdown, written to read later: a one-line summary, a section for each step or idea with a fuller explanation than you said aloud, any code in ``` blocks with what each part does, one worked example, and the key terms with what each means. Never passwords, keys, card or ID numbers.",
+                description: "Save what you just explained as a lesson note, only when the owner asked you to save or keep it. topic: a short name (e.g. Python classes); the same topic adds to the same note. note: detailed notes in markdown, written to read later: a one-line summary, a section for each step or idea with a fuller explanation than you said aloud, any code in ``` blocks with what each part does, one worked example, and the key terms with what each means. Never passwords, keys, card or ID numbers.",
                 parameters: .object([
                     "topic": .string("The lesson's name, a few words"),
                     "note": .string("The detailed notes, in markdown"),

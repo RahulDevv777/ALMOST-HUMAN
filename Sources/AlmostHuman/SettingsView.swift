@@ -154,7 +154,7 @@ struct LessonNotesSection: View {
     var body: some View {
         Section {
             if items.isEmpty {
-                Text("No notes yet. After \(name) explains something, it asks \"Should I save this as a note?\" Say yes and it appears here.")
+                Text("No notes yet. After \(name) explains something, say \"save that as a note\" and it appears here.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(items, id: \.path) { item in
