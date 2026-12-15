@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import AlmostHumanCore
 import Testing
@@ -165,4 +166,24 @@ private final class WindowServingDriver: AppDriver, @unchecked Sendable {
     func scroll(_ direction: String, amount: Int, in frame: CGRect?) async throws { try await base.scroll(direction, amount: amount, in: frame) }
     func click(at point: CGPoint) async throws { try await base.click(at: point) }
     func findTextOnScreen(_ words: String, app: String) async throws -> (point: CGPoint, text: String)? { try await base.findTextOnScreen(words, app: app) }
+}
+
+// Owner, 2026-12-15: they want to see her work. Her hand marker goes to each button, field and spot before she acts there.
+private final class Touches: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [CGRect] = []
+    var all: [CGRect] { lock.withLock { list } }
+    func add(_ r: CGRect) { lock.withLock { list.append(r) } }
+}
+
+@Test func herHandGoesToEachThingBeforeSheUsesIt() async {
+    let ok = FakeNode("AXButton", title: "OK"); ok.frame = CGRect(x: 300, y: 200, width: 60, height: 24)
+    let name = FakeNode("AXTextField", title: "Name"); name.frame = CGRect(x: 100, y: 120, width: 200, height: 22)
+    let seen = Touches()
+    let runner = StepRunner(driver: FakeDriver([win([name, ok])]), hand: { seen.add($0) })
+    let r = await runner.run([step(#"{"do":"fill","field":"Name","text":"Alex"}"#), step(#"{"do":"click_text","text":"OK"}"#),
+                              step(#"{"do":"click_at","x":40,"y":50}"#), step(#"{"do":"key","key":"cmd+s"}"#)], target: "front")
+    #expect(r.status == .ok)
+    #expect(seen.all == [name.frame!, ok.frame!, CGRect(x: 32, y: 42, width: 16, height: 16)])   // a key press has no spot
+    #expect(ok.pressed == 1)
 }

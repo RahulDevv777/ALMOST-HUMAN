@@ -60,11 +60,27 @@ public struct KeyCombo: Sendable, Equatable {
     }
 }
 
+/// Shows the owner where her hand is about to work: set once by the app (owner, 2026-12-15: "it should be
+/// aesthetically shown, everything what's happening"). Given the spot in Accessibility's screen points; it returns
+/// once the marker has arrived there (a fifth of a second), so she clicks where the owner is looking.
+public enum HandMarker {
+    nonisolated(unsafe) public static var show: (@Sendable (CGRect) async -> Void)?
+}
+
 /// Runs a batch of steps in one app, reading the window fresh before each step, checking what it can,
 /// and stopping at the first step that fails.
 public struct StepRunner: Sendable {
     private let driver: AppDriver
-    public init(driver: AppDriver) { self.driver = driver }
+    private let hand: (@Sendable (CGRect) async -> Void)?
+    public init(driver: AppDriver, hand: (@Sendable (CGRect) async -> Void)? = HandMarker.show) { self.driver = driver; self.hand = hand }
+
+    /// Moves the marker to where she is about to act.
+    private func touch(_ r: CGRect?) async {
+        guard let r, let hand, r.width.isFinite, r.height.isFinite else { return }
+        await hand(r)
+    }
+
+    private func touch(_ p: CGPoint) async { await touch(CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16)) }
 
     static let fieldRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
     static let pickerRoles: Set<String> = ["AXPopUpButton", "AXComboBox", "AXMenuButton"]
@@ -165,11 +181,13 @@ public struct StepRunner: Sendable {
                     guard let words = step.text, !words.isEmpty else { return await finish(.failed, "click_text needs text.") }
                     if let m = TextMatch.best(words, in: found.controls.map(\.0), nearFrames: nearFrames), let n = node(for: m.control) {
                         if let why = riskyRefusal(m.control.text) { return await finish(.failed, why) }
+                        await touch(m.control.frame)
                         try n.press()
                         done.append("clicked \"\(m.control.text)\"" + (m.note.map { " (\($0))" } ?? ""))
                     } else if let hit = try await driver.findTextOnScreen(words, app: app) {
                         if let why = riskyRefusal(hit.text) { return await finish(.failed, why) }
                         if let why = await needFront() { return await finish(.failed, why) }
+                        await touch(hit.point)
                         try await driver.click(at: hit.point)
                         done.append("clicked the words \"\(words)\" on screen")
                     } else {
@@ -183,6 +201,7 @@ public struct StepRunner: Sendable {
                     }
                     if m.control.secure { return await finish(.failed, "That's a password field; type it yourself.") }
                     if let why = rules?.typingRefusal(app: app, field: n, root: window.root) { return await finish(.failed, why) }
+                    await touch(m.control.frame)
                     try? n.focus()
                     try n.setValue(text)
                     if (n.value ?? "") == text {
@@ -197,6 +216,7 @@ public struct StepRunner: Sendable {
                     guard let m = TextMatch.best(fieldWords, in: pickers.map(\.0)), let n = node(for: m.control) else {
                         return await finish(.failed, "I can't find a menu called \"\(fieldWords)\" in \(app).")
                     }
+                    await touch(m.control.frame)
                     try n.press()
                     // Menus can take a moment to open: look in the menu itself for up to a second.
                     var picked: (UIControl, UINode)?
@@ -210,6 +230,7 @@ public struct StepRunner: Sendable {
                         return await finish(.failed, "\"\(option)\" isn't in the \(m.control.text) menu.")
                     }
                     if let why = riskyRefusal(item.text) { try? await driver.key("escape"); return await finish(.failed, why) }
+                    await touch(item.frame)
                     try itemNode.press()
                     done.append("chose \"\(item.text)\" in \"\(m.control.text)\"")
                 case .scroll:
@@ -245,6 +266,7 @@ public struct StepRunner: Sendable {
                     }
                     if let rules, let why = rules.typingRefusal(app: app, field: await driver.focused(app), root: window.root) { return await finish(.failed, why) }
                     let had = Self.times(text, in: field?.value)
+                    await touch(field?.frame)
                     try await driver.type(text)
                     var landed = false
                     for _ in 0..<5 where field != nil && !landed {
@@ -261,6 +283,7 @@ public struct StepRunner: Sendable {
                 case .clickAt:
                     guard let x = step.x, let y = step.y else { return await finish(.failed, "click_at needs x and y.") }
                     if let why = await needFront() { return await finish(.failed, why) }
+                    await touch(CGPoint(x: x, y: y))
                     try await driver.click(at: CGPoint(x: x, y: y))
                     done.append("clicked at \(Int(x)), \(Int(y))")
                 case .wait:
