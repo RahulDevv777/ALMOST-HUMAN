@@ -84,6 +84,11 @@ public final class AgentBrain: Brain, @unchecked Sendable {
     public func note(_ line: String) { lock.withLock { notes = (notes + [line]).suffix(4) } }
 
     public func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
+        // Noise the ears turned into words: nothing said, nothing kept, and a question she asked still waits.
+        if Overheard.isNoise(text) {
+            onEvent(.notice("noise, ignored"))
+            return TurnOutcome(messages: [], finalText: "", status: .completed)
+        }
         let pending: String? = lock.withLock { defer { lastQuestion = nil }; return lastQuestion }
         if let line = await lock.withLock({ intercept })?(text) {
             lock.withLock {
@@ -116,8 +121,10 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         await learner?.turnStarted()
         if !howTo.isEmpty { await learner?.noteKnowHow("used", turn: n) }
         let since: [String] = lock.withLock { defer { notes = [] }; return notes }
+        // Not while she waits for an answer to her own question: the reply to it is plainly for her.
+        let playing = pending == nil && MacPlaying.otherAppIsPlaying() ? [MacPlaying.stateLine] : []
         let answering = pending.map { ["answering: you had just asked them «\($0)». What they say now is their answer to it, unless it is plainly a new request: act on it as that answer, don't explain it."] } ?? []
-        let state = StateBlock.render(now: Date(), timeZone: .current, frontApp: front, actionsEnabled: acts, extra: remembered + (notebook?.ruleLines() ?? []) + since + answering)
+        let state = StateBlock.render(now: Date(), timeZone: .current, frontApp: front, actionsEnabled: acts, extra: remembered + (notebook?.ruleLines() ?? []) + since + answering + playing)
         let user = ChatMessage.user("\(state)\n\(text)", images: image.map { [$0] } ?? [])
         let memory = self.memory
         let gate = Overheard(onEvent)

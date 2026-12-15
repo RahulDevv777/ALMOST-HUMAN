@@ -62,3 +62,42 @@ private func collect(_ c: ModelClient, _ r: ModelRequest) async throws -> [Model
     #expect(call?.arguments == .string("{bad"))
     #expect(call?.meta["invalidArguments"] == .bool(true))
 }
+
+// MARK: thinking effort (2026-12-15: two thirds of the slow brain time was the model writing hidden thinking)
+
+/// Refuses any request that carries `reasoning_effort`, and answers the rest.
+private final class NoReasoningTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+    var sent: [String] { lock.withLock { bodies } }
+    func lines(_ request: URLRequest) async throws -> AsyncThrowingStream<String, Error> {
+        let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        lock.withLock { bodies.append(body) }
+        if body.contains("reasoning_effort") { throw ProviderError.badRequest("unknown field reasoning_effort") }
+        let lines = [#"data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"#, "data: [DONE]"]
+        return AsyncThrowingStream { c in lines.forEach { c.yield($0) }; c.finish() }
+    }
+}
+
+@Test func theThinkingEffortIsSentWhenAsked() throws {
+    let c = OpenAICompatibleClient(providerID: "nvidia", baseURL: base, apiKey: "k", transport: FakeTransport())
+    let req = try c.makeRequest(ModelRequest(model: "effort-sent", system: "", messages: [.user("x")], tools: [], reasoning: "low"))
+    let body = try JSONValue(parsing: String(decoding: req.httpBody!, as: UTF8.self))
+    #expect(body["reasoning_effort"] == .string("low"))
+    let plain = try c.makeRequest(ModelRequest(model: "effort-sent", system: "", messages: [.user("x")], tools: []))
+    #expect(try JSONValue(parsing: String(decoding: plain.httpBody!, as: UTF8.self))["reasoning_effort"] == nil)
+}
+
+@Test func aProviderThatRefusesTheThinkingSettingStillAnswers() async throws {
+    let t = NoReasoningTransport()
+    let c = OpenAICompatibleClient(providerID: "strict", baseURL: base, apiKey: "k", transport: t)
+    let r = ModelRequest(model: "refuses-effort", system: "", messages: [.user("x")], tools: [], reasoning: "low")
+    let first = try await collect(c, r)
+    #expect(first.contains(.text("hi")))
+    #expect(t.sent.count == 2)
+    // Remembered: the next request leaves it out from the start.
+    let second = try await collect(c, r)
+    #expect(second.contains(.text("hi")))
+    #expect(t.sent.count == 3)
+    #expect(!t.sent[2].contains("reasoning_effort"))
+}

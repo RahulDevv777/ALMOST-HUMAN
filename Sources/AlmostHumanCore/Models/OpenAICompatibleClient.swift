@@ -43,6 +43,7 @@ public struct OpenAICompatibleClient: ModelClient {
             "stream_options": .object(["include_usage": .bool(true)]), "messages": .array(messages),
         ]
         if let max = r.maxOutputTokens { body["max_tokens"] = .number(Double(max)) }
+        if let effort = r.reasoning, !ReasoningSupport.refused(providerID, r.model) { body["reasoning_effort"] = .string(effort) }
         if !r.tools.isEmpty {
             body["tools"] = .array(r.tools.map { t in
                 .object(["type": .string("function"), "function": .object([
@@ -85,7 +86,17 @@ public struct OpenAICompatibleClient: ModelClient {
         AsyncThrowingStream { cont in
             let task = Task {
                 do {
-                    let lines = try await transport.lines(try makeRequest(request))
+                    let lines: AsyncThrowingStream<String, Error>
+                    do {
+                        lines = try await transport.lines(try makeRequest(request))
+                    } catch let e as ProviderError {
+                        // A provider that doesn't know the thinking setting is asked again without it, and never
+                        // sent it again: a refused setting must not cost the owner an answer.
+                        guard case .badRequest = e, request.reasoning != nil, !ReasoningSupport.refused(providerID, request.model) else { throw e }
+                        ReasoningSupport.markRefused(providerID, request.model)
+                        NSLog("[almost-human] %@ refused reasoning_effort; asking again without it", request.model)
+                        lines = try await transport.lines(try makeRequest(request))
+                    }
                     var think = ThinkFilter()
                     var calls: [Int: (id: String, name: String, args: String)] = [:]
                     var flushed = false
@@ -146,6 +157,15 @@ public struct OpenAICompatibleClient: ModelClient {
         if let v = try? JSONValue(parsing: trimmed), v.objectValue != nil { return ToolCall(id: id, name: name, arguments: v) }
         return ToolCall(id: id, name: name, arguments: .string(raw), meta: ["invalidArguments": .bool(true)])
     }
+}
+
+/// Models whose provider rejected `reasoning_effort`, so it is left out for them from then on.
+enum ReasoningSupport {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var refusedModels: Set<String> = []
+    static func refused(_ provider: String, _ model: String) -> Bool { lock.withLock { refusedModels.contains(provider + ":" + model) } }
+    static func markRefused(_ provider: String, _ model: String) { _ = lock.withLock { refusedModels.insert(provider + ":" + model) } }
+    static func reset() { lock.withLock { refusedModels = [] } }
 }
 
 /// Removes `<think>…</think>` reasoning that some open models write into their reply text, even when the

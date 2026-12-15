@@ -89,7 +89,14 @@ public struct MacOpener: Opener {
             try await openURL(URL(fileURLWithPath: path), with: appURL ?? (isFolder ? Self.findApp("Finder") : nil))
             return "Opened \(place != nil ? t : (path as NSString).lastPathComponent)."
         }
-        guard let found = Self.findApp(t) else { throw ScreenError(errorDescription: "I can't find an app, file or website called \(t).") }
+        guard let found = Self.findApp(t) else {
+            // A web app with no Mac app ("open Gmail") opens its site, instead of failing and costing a round trip.
+            if let site = Self.webApp(t) {
+                try await openURL(site, with: appURL)
+                return "Opened \(site.host ?? t) in the browser."
+            }
+            throw ScreenError(errorDescription: "I can't find an app, file or website called \(t).")
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         _ = try await NSWorkspace.shared.openApplication(at: found, configuration: config)
@@ -127,6 +134,25 @@ public struct MacOpener: Opener {
             return "I don't open scripts, programs or installers from files. Open that one yourself if you trust it."
         }
         return nil
+    }
+
+    /// Well-known web apps people name like apps. Only used when no Mac app has that name.
+    static func webApp(_ name: String) -> URL? {
+        var n = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for w in ["my ", "the "] where n.hasPrefix(w) { n = String(n.dropFirst(w.count)) }
+        let sites: [String: String] = [
+            "gmail": "mail.google.com", "google mail": "mail.google.com", "youtube": "www.youtube.com",
+            "google docs": "docs.google.com", "google sheets": "sheets.google.com", "google slides": "slides.google.com",
+            "google drive": "drive.google.com", "google calendar": "calendar.google.com", "google maps": "maps.google.com",
+            "google": "www.google.com", "gemini": "gemini.google.com", "whatsapp": "web.whatsapp.com",
+            "whatsapp web": "web.whatsapp.com", "outlook": "outlook.live.com", "chatgpt": "chatgpt.com", "claude": "claude.ai",
+            "instagram": "www.instagram.com", "facebook": "www.facebook.com", "twitter": "x.com", "x": "x.com",
+            "linkedin": "www.linkedin.com", "reddit": "www.reddit.com", "github": "github.com", "netflix": "www.netflix.com",
+            "amazon": "www.amazon.com", "spotify": "open.spotify.com", "notion": "www.notion.so", "canva": "www.canva.com",
+            "figma": "www.figma.com", "wikipedia": "www.wikipedia.org", "translate": "translate.google.com",
+            "google translate": "translate.google.com", "meet": "meet.google.com", "google meet": "meet.google.com",
+        ]
+        return sites[n].flatMap { URL(string: "https://\($0)") }
     }
 
     /// Places everyone calls by name: iCloud Drive and the usual folders.

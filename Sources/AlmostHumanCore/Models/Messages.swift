@@ -64,10 +64,15 @@ public struct ModelRequest: Sendable {
     public var messages: [ChatMessage]
     public var tools: [ToolDeclaration]
     public var maxOutputTokens: Int?
+    /// How hard a thinking model should think before it answers ("low", "high"). nil leaves the provider's default,
+    /// which for today's NVIDIA models is their most effort: most of Almost Human's slow steps were the model
+    /// writing hidden thinking, not waiting (2026-12-15: 481 s of 726 s).
+    public var reasoning: String?
 
-    public init(model: String, system: String, messages: [ChatMessage], tools: [ToolDeclaration], maxOutputTokens: Int? = nil) {
+    public init(model: String, system: String, messages: [ChatMessage], tools: [ToolDeclaration], maxOutputTokens: Int? = nil,
+                reasoning: String? = nil) {
         self.model = model; self.system = system; self.messages = messages
-        self.tools = tools; self.maxOutputTokens = maxOutputTokens
+        self.tools = tools; self.maxOutputTokens = maxOutputTokens; self.reasoning = reasoning
     }
 }
 

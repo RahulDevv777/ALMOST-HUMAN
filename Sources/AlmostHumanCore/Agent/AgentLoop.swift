@@ -45,6 +45,9 @@ public struct LoopLimits: Sendable {
     public var maxFailStreak = 3
     /// False for a background agent: its question may wait a long while for the owner, and that isn't its work.
     public var answerTimeCounts = true
+    /// How hard the brain thinks before each step. Low keeps a thinking model quick (it decides what to click, it
+    /// doesn't solve puzzles); nil leaves the provider's default, which is its most effort.
+    public var reasoningEffort: String? = "low"
     public init() {}
 }
 
@@ -80,6 +83,11 @@ public struct AgentLoop: Sendable {
         let asked = Flag()
         var held: Set<String>?
         var failStreak = 0
+        // Changes that already worked this turn, and the step a backup brain took over: a backup must not redo what
+        // the first brain did ("close Safari" ran twice and she reported a failure, 2026-12-15).
+        var doneActs: [String: (step: Int, text: String)] = [:]
+        var switchedAt = -1
+        var stepNo = 0
         let clock = ContinuousClock(), started = clock.now
         var waited = Duration.zero   // time spent waiting before steps, which the budget doesn't count
         func overTime() -> Bool { clock.now - started - waited > limits.turnBudget }
@@ -90,6 +98,7 @@ public struct AgentLoop: Sendable {
         func failed(_ why: String) -> TurnOutcome { end(.failed(why), why) }
 
         for _ in 0..<limits.maxSteps {
+            stepNo += 1
             let waitedFrom = clock.now
             await beforeStep()
             waited += clock.now - waitedFrom
@@ -100,7 +109,8 @@ public struct AgentLoop: Sendable {
                 guard i < candidates.count else { return failed("No model is ready. Add a key in Settings, under Brain.") }
                 let ref = candidates[i]
                 guard let model = client(ref) else { i += 1; continue }
-                let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: registry.declarations)
+                let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: registry.declarations,
+                                           reasoning: limits.reasoningEffort)
                 let got = StepSoFar()
                 let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
@@ -114,7 +124,7 @@ public struct AgentLoop: Sendable {
                                 switch e {
                                 case .text(let t): got.add(text: t); onEvent(.text(t))
                                 case .toolCall(let c): got.add(call: c)
-                                case .usage(let i, let o): NSLog("[almost-human] usage in=%d out=%d", i, o)
+                                case .usage(let i, let o): got.usage = (i, o)
                                 case .finished(let reason): NSLog("[almost-human] model %@ finished: %@", ref.description, reason)
                                 case .working: got.touch()
                                 }
@@ -140,7 +150,8 @@ public struct AgentLoop: Sendable {
                     // How long this model took to start and to finish (no words): to tell a slow provider from a slow Mac.
                     let took = ContinuousClock.now - stepStart, firstIn = got.firstSignal.map { $0 - stepStart }
                     try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(ref.description),
-                        "first_seconds": .number(Self.stepSeconds(firstIn ?? took)), "total_seconds": .number(Self.stepSeconds(took))])))
+                        "first_seconds": .number(Self.stepSeconds(firstIn ?? took)), "total_seconds": .number(Self.stepSeconds(took)),
+                        "words_in": .number(Double(got.usage?.input ?? 0)), "words_out": .number(Double(got.usage?.output ?? 0))])))
                     if !finished {
                         NSLog("[almost-human] model %@ timed out", ref.description)
                         throw ProviderError.network("No answer in time.")
@@ -158,6 +169,7 @@ public struct AgentLoop: Sendable {
                     guard let pe, pe.isTransient else { return failed("\(name) couldn't answer: \(error)") }
                     if let next = candidates.dropFirst(i + 1).first(where: { client($0) != nil }) {
                         i = candidates.firstIndex(of: next)!
+                        switchedAt = stepNo
                         let note = "\(name) is busy, using \(next.provider) for this one."
                         onEvent(.notice(note))
                         try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
@@ -206,7 +218,18 @@ public struct AgentLoop: Sendable {
             totalCalls += calls.count
             if totalCalls > limits.maxToolCalls { return stopBeforeRunning("That took too many steps, so I stopped. Here's where I got to.") }
 
-            let (results, declined, answering) = await runCalls(calls, turn: turn, sendsAsk: sendsAsk, asked: asked, held: held, onEvent: onEvent)
+            let key = { (c: ToolCall) in c.name + "|" + c.arguments.encoded() }
+            let redo: [Int: ToolResult] = Dictionary(uniqueKeysWithValues: calls.enumerated().compactMap { n, c in
+                guard let d = doneActs[key(c)], d.step < switchedAt else { return nil }
+                return (n, ToolResult.ok("Already done earlier in this request, so not done again: \(d.text.prefix(200))"))
+            })
+            let toRun = calls.enumerated().filter { redo[$0.offset] == nil }.map(\.element)
+            let (ran, declined, answering) = await runCalls(toRun, turn: turn, sendsAsk: sendsAsk, asked: asked, held: held, onEvent: onEvent)
+            var ranIter = ran.makeIterator()
+            let results = calls.indices.map { redo[$0] ?? ranIter.next()! }
+            for (c, r) in zip(calls, results) where r.status == .ok && !r.text.hasPrefix("Already done earlier") {
+                if case .ready(_, _, let risk) = prepare(c), risk != .observe { doneActs[key(c)] = (stepNo, r.text) }
+            }
             if !limits.answerTimeCounts { waited += answering }
             for r in results { if let only = r.only { held = Set(only) } }
             if declined { ownerSaidNo = true }
@@ -471,6 +494,9 @@ final class StepSoFar: @unchecked Sendable {
     var calls: [ToolCall] { lock.withLock { c } }
     var spoke: Bool { lock.withLock { s } }
     var lastActivity: ContinuousClock.Instant { lock.withLock { last } }
+    private var u: (input: Int, output: Int)?
+    /// Tokens in and out, as the provider counted them (0 when it doesn't say).
+    var usage: (input: Int, output: Int)? { get { lock.withLock { u } } set { lock.withLock { u = newValue } } }
     func touch() { lock.withLock { last = .now; first = first ?? .now } }
     func add(text: String) { lock.withLock { t += text; s = true; last = .now; first = first ?? .now } }
     func add(call: ToolCall) { lock.withLock { c.append(call); s = true; last = .now; first = first ?? .now } }

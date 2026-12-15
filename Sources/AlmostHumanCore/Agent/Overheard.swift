@@ -6,6 +6,30 @@ public final class Overheard: @unchecked Sendable {
     public static let marker = "[not for me]"
     public static let rule = "- Your microphone is in a room where a TV, videos, ads or other people may be heard. If what you heard doesn't make sense as something said to you (a stray fragment, an ad, a line from a video, someone else's conversation), don't use any tool and reply with exactly \(marker) and nothing else. When it could be for you, answer it as usual."
 
+    /// What the speech-to-text model writes when it hears noise, a TV or a video, not a person talking to her. Dropped
+    /// before any brain sees it (owner's log, 2026-12-15: "- Loud.", "- Round. - Round.", "Sunday. He is a Sunday.
+    /// He is a Sunday." were each taken as requests).
+    public static func isNoise(_ heard: String) -> Bool {
+        let t = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        // Subtitle-style dialogue dashes: the ears were trained on film subtitles, and write them for TV talk and noise.
+        if t.hasPrefix("- ") || t.hasPrefix("– ") || t.hasPrefix("— ") || t.hasPrefix("-") && t.dropFirst().first?.isUppercase == true { return true }
+        let lower = t.lowercased()
+        let stock = ["thanks for watching", "thank you for watching", "please subscribe", "like and subscribe", "subtitles by",
+                     "amara.org", "transcribed by", "see you in the next video", "don't forget to subscribe"]
+        if stock.contains(where: lower.contains) { return true }
+        // The same sentence over and over is the ears looping on a sound, not someone talking.
+        let sentences = lower.split(whereSeparator: { ".!?".contains($0) })
+            .map { $0.filter { $0.isLetter || $0 == " " }.split(separator: " ").joined(separator: " ") }.filter { !$0.isEmpty }
+        // Three sentences at least: someone may well say "Go back. Go back." on purpose.
+        if sentences.count >= 3 {
+            var repeats = 0
+            for (a, b) in zip(sentences, sentences.dropFirst()) where a == b && a.contains(" ") { repeats += 1 }
+            if repeats >= 1 { return true }
+        }
+        return false
+    }
+
     private let lock = NSLock()
     private let forward: @Sendable (TurnEvent) -> Void
     private var held = ""

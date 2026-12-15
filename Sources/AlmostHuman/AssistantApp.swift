@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let chime = Chime()
     private var wasAwake = false
     private var chimeWatch: AnyCancellable?
+    private var gotItWatch: AnyCancellable?
     private var watch: AnyCancellable?
     private var corner: OverlayPanel?
     private(set) var dashboard: DashboardController?
@@ -150,6 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let awake = state != .hidden
             if let cue = Cue.on(wasAwake: self.wasAwake, isAwake: awake, enabled: m.config.voice.sounds) { self.chime.play(cue) }
             self.wasAwake = awake
+        }
+        // "Got it": a soft tap the moment her ears close on real words, the way a person nods before they start.
+        gotItWatch = m.coordinator.$heard.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self, weak m] heard in
+            guard let self, let m, m.config.voice.sounds, GotIt.should(heard: heard) else { return }
+            self.chime.play(.gotIt)
         }
         presenceWatch = Publishers.MergeMany(changes).receive(on: DispatchQueue.main).sink { [weak self] in self?.showPresence(); self?.checkPillSoon() }
         let corner = OverlayPanel(content: AgentCornerView(model: m))

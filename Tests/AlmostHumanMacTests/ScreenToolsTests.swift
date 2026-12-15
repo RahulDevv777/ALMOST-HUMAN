@@ -53,3 +53,11 @@ private func tool(_ name: String) -> ToolSpec { ScreenTools.make(screen: FakeScr
     #expect(MacOpener.place("my downloads folder", home: "/Users/x") == "/Users/x/Downloads")
     #expect(MacOpener.place("Safari", home: "/Users/x") == nil)
 }
+
+// 2026-12-15: "open Gmail" failed ("I can't find an app… called Gmail") and cost the owner a round trip.
+@Test func webAppsWithoutAMacAppOpenTheirSite() {
+    #expect(MacOpener.webApp("Gmail")?.absoluteString == "https://mail.google.com")
+    #expect(MacOpener.webApp("my YouTube")?.absoluteString == "https://www.youtube.com")
+    #expect(MacOpener.webApp("Google Docs")?.absoluteString == "https://docs.google.com")
+    #expect(MacOpener.webApp("Pages") == nil)
+}

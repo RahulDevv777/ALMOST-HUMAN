@@ -27,7 +27,7 @@ public enum Interruption: Equatable, Sendable {
         let phrase = said.joined(separator: " ")
         if halts.contains(phrase) || ControlWord.detect(phrase, awaitingAnswer: false) == .stop { return .stop }
         // One stray word is what the ears make of a noise or a television.
-        guard said.count >= 2, !noise.contains(phrase) else { return .carryOn }
+        guard said.count >= 2, !noise.contains(phrase), !Overheard.isNoise(plain) else { return .carryOn }
         func pairs(_ w: [String]) -> [String] { zip(w, w.dropFirst()).map { "\($0) \($1)" } }
         let mine = Set(pairs(words(saying))), theirs = pairs(said)
         if Double(theirs.filter(mine.contains).count) >= Double(theirs.count) * 0.6 { return .carryOn }

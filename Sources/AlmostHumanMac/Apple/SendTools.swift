@@ -200,8 +200,12 @@ public enum SendTools {
         for _ in 0..<20 where !ready {   // up to ~10 s for WhatsApp to open the chat
             try? await Task.sleep(for: settle / 3)
             guard await driver.bringToFront("WhatsApp") else { continue }
-            if let b = await boxes("WhatsApp", driver: driver), b.boxes.contains(where: { squashed($0.value).contains(want) }) { ready = true; break }
-            if let seen = try? await driver.findTextOnScreen(String(text.prefix(25)), app: "WhatsApp"), seen != nil { ready = true }
+            // Both checks at once, not one after the other: each can take seconds in WhatsApp's big window, and one
+            // message took 35 s to send (owner's log, 2026-12-15).
+            async let inBox = boxes("WhatsApp", driver: driver)
+            async let onScreen = try? driver.findTextOnScreen(String(text.prefix(25)), app: "WhatsApp")
+            if let b = await inBox, b.boxes.contains(where: { squashed($0.value).contains(want) }) { ready = true }
+            if let seen = await onScreen, seen != nil { ready = true }
         }
         guard ready else {
             return .failed("Nothing sent: WhatsApp didn't show the message in \(name)'s chat, so I didn't press send.")

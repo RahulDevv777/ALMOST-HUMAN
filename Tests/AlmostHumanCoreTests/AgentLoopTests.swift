@@ -456,3 +456,36 @@ func claimsAreSpotted(_ said: String) {
     #expect(await r.candidates(for: .main) == [ref])
     #expect(await r.candidates(for: .small) == [ref])
 }
+
+// 2026-12-15: the brain was left at its provider's default, full thinking, before every click. Every step now asks it to think lightly.
+@Test func everyBrainStepAsksForLightThinking() async {
+    let m = ScriptedModel(steps: [[call("c1", "poke", .object([:]))], [.success(.text("Done"))]])
+    let (l, _, _) = loop([ref: m], tools: [tool("poke", risk: .act) { _ in .ok("poked") }])
+    _ = await run(l)
+    #expect(m.requests.count == 2)
+    #expect(m.requests.allSatisfy { $0.reasoning == "low" })
+}
+
+// 2026-12-15: "close Safari" worked, the first brain went busy, and the backup pressed cmd+q again; Safari was
+// gone, so she reported a failure. A backup now doesn't redo a change that already worked in the same request.
+@Test func aBackupBrainDoesNotRedoAStepThatAlreadyWorked() async {
+    let backup = ModelRef("fake:b")!
+    let first = ScriptedModel(steps: [[call("c1", "quit", .object(["app": .string("Safari")]))],
+                                      [.failure(.unavailable("busy"))]])
+    let second = ScriptedModel(steps: [[call("c2", "quit", .object(["app": .string("Safari")]))], [.success(.text("Closed it."))]])
+    let ran = Box<[String]>([])
+    let (l, _, _) = loop([ref: first, backup: second], tools: [tool("quit", risk: .act, schema: .object(["app": .string()]), ran: ran)],
+                         routing: RoutingConfig(main: ref, fallbacks: [backup]))
+    let out = await run(l)
+    #expect(ran.get() == ["quit"])
+    #expect(out.finalText == "Closed it.")
+}
+
+// Without a switch, the same brain may do the same thing twice on purpose ("scroll down", then again).
+@Test func theSameBrainMayRepeatAStepOnPurpose() async {
+    let m = ScriptedModel(steps: [[call("c1", "scroll")], [call("c2", "scroll")], [.success(.text("Done"))]])
+    let ran = Box<[String]>([])
+    let (l, _, _) = loop([ref: m], tools: [tool("scroll", risk: .act, ran: ran)])
+    _ = await run(l)
+    #expect(ran.get() == ["scroll", "scroll"])
+}
