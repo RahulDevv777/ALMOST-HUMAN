@@ -98,6 +98,7 @@ public struct AgentLoop: Sendable {
                 guard let model = client(ref) else { i += 1; continue }
                 let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: registry.declarations)
                 let got = StepSoFar()
+                let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
                 do {
                     // A model that goes quiet must not keep Almost Human "thinking" forever.
@@ -129,6 +130,10 @@ public struct AgentLoop: Sendable {
                         return r
                     }
                     (text, calls) = (got.text, got.calls)
+                    // How long this model took to start and to finish (no words): to tell a slow provider from a slow Mac.
+                    let took = ContinuousClock.now - stepStart, firstIn = got.firstSignal.map { $0 - stepStart }
+                    try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(ref.description),
+                        "first_seconds": .number(Self.stepSeconds(firstIn ?? took)), "total_seconds": .number(Self.stepSeconds(took))])))
                     if !finished {
                         NSLog("[almost-human] model %@ timed out", ref.description)
                         throw ProviderError.network("No answer in time.")
@@ -453,16 +458,20 @@ final class StepSoFar: @unchecked Sendable {
     private let lock = NSLock()
     private var t = "", c: [ToolCall] = [], s = false
     private var last = ContinuousClock.now
+    private var first: ContinuousClock.Instant?
+    var firstSignal: ContinuousClock.Instant? { lock.withLock { first } }
     var text: String { lock.withLock { t } }
     var calls: [ToolCall] { lock.withLock { c } }
     var spoke: Bool { lock.withLock { s } }
     var lastActivity: ContinuousClock.Instant { lock.withLock { last } }
-    func touch() { lock.withLock { last = .now } }
-    func add(text: String) { lock.withLock { t += text; s = true; last = .now } }
-    func add(call: ToolCall) { lock.withLock { c.append(call); s = true; last = .now } }
+    func touch() { lock.withLock { last = .now; first = first ?? .now } }
+    func add(text: String) { lock.withLock { t += text; s = true; last = .now; first = first ?? .now } }
+    func add(call: ToolCall) { lock.withLock { c.append(call); s = true; last = .now; first = first ?? .now } }
 }
 
 extension AgentLoop {
+    static func stepSeconds(_ d: Duration) -> Double { ((Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) * 10).rounded() / 10 }
+
     /// A tool's failure text as words for the owner: the instructions meant for the model are dropped.
     static func plain(_ text: String) -> String {
         let modelOnly = ["don't try", "call again", "fix them", "arguments were not valid", "just say", "use operate", "list them first"]

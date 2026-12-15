@@ -411,3 +411,15 @@ func claimsAreSpotted(_ said: String) {
     let out = await run(l)
     #expect(out.finalText.contains("stuck") && !out.finalText.contains("app's name"))
 }
+
+// 2026-12-15: slow answers could not be told from a slow provider; each model step now logs how long it took.
+@Test func theLoopLogsHowLongEachBrainStepTook() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("log-\(UUID().uuidString).sqlite")
+    let log = try ActivityLog(url: url)
+    let m = ScriptedModel(steps: [[.success(.text("Hi!"))]])
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref)), client: { [ref] in $0 == ref ? m : nil }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), log: log)
+    _ = await run(l)
+    let notes = try await log.recent(limit: 20).map { "\($0.data)" }
+    #expect(notes.contains { $0.contains("brain step") && $0.contains("first_seconds") && $0.contains("total_seconds") })
+}
