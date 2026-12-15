@@ -14,3 +14,11 @@ func halfRequestsWaitForTheRest(_ heard: String) {
 func finishedRequestsGoAtOnce(_ heard: String) {
     #expect(!Unfinished.looks(heard))
 }
+
+@Test func sameThingWordedDifferently() {
+    #expect(SameThing.same("Wake me up", "I have to wake up at 6 pm"))
+    #expect(SameThing.same("Buy milk", "milk"))
+    #expect(SameThing.same("Dentist appointment", "Dentist"))
+    #expect(!SameThing.same("Call mom", "Call dad"))
+    #expect(!SameThing.same("Pay rent", "Pay electricity bill"))
+}

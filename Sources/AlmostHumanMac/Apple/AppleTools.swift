@@ -28,6 +28,11 @@ public enum AppleTools {
                     let allDay = a["all_day"]?.boolValue == true
                     var end = start.addingTimeInterval(allDay ? 86_400 : 3_600)
                     if let e = a["end"], !(e.stringValue ?? "").isEmpty { guard let d = date(e), d > start else { return .failed("The end must be after the start. \(DateArg.hint)") }; end = d }
+                    // Already on the calendar at that time: not added twice (it may be a repeat of an earlier ask).
+                    if let twin = try? await calendar.events(from: start.addingTimeInterval(-60), to: start.addingTimeInterval(60))
+                        .first(where: { abs($0.start.timeIntervalSince(start)) < 60 && SameThing.same($0.title, title) }) {
+                        return .ok("Already on the calendar, so not added again: \"\(twin.title)\", \(show(twin.start, allDay: twin.allDay)).")
+                    }
                     _ = try await calendar.addEvent(NewEvent(title: title, start: start, end: end, location: a["location"]?.stringValue,
                                                             notes: a["notes"]?.stringValue, allDay: allDay))
                     return .ok("Added \"\(title)\": " + (allDay ? show(start, allDay: true) + ", all day." : "\(show(start)) until \(show(end))."))
@@ -95,6 +100,15 @@ public enum AppleTools {
                     }
                     var list: String?
                     if !wanted.isEmpty { list = try await existing().0 ?? wanted.prefix(1).uppercased() + wanted.dropFirst() }
+                    // Already there, open, for the same time (or both without one) on the same list: not added twice.
+                    if let open = try? await calendar.reminders(includeDone: false),
+                       let twin = open.first(where: { r in
+                           let sameTime = (r.due == nil && due == nil) || (r.due != nil && due != nil && abs(r.due!.timeIntervalSince(due!)) < 60)
+                           let sameList = list == nil || Reminders.listName(r.list).caseInsensitiveCompare(Reminders.listName(list!)) == .orderedSame
+                           return sameTime && sameList && SameThing.same(r.title, title)
+                       }) {
+                        return .ok("Already there, so not added again: \"\(twin.title)\"" + (twin.due.map { ", \(show($0))." } ?? "."))
+                    }
                     _ = try await calendar.addReminder(title: title, due: due, notes: a["notes"]?.stringValue, list: list)
                     return .ok("Added \"\(title)\"" + (list.map { " to the \($0) list" } ?? " to Reminders") + (due.map { ", \(show($0))." } ?? "."))
                 case "complete", "snooze", "move", "delete":
