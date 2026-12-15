@@ -79,13 +79,38 @@ public struct Sketch: Sendable, Equatable {
         ("house", ["house", "home", "building", "office", "room"]),
     ]
 
-    /// The picture for a part: the one it names, else one its words suggest, else none (it gets a numbered circle).
-    public static func picture(for part: Part) -> String? {
-        if let p = part.prop, props.contains(p) { return p }
+    /// The library's proper drawing for each of the little ones drawn in code, used whenever the library is there.
+    static let better: [String: String] = [
+        "person": "user", "laptop": "device-laptop", "phone": "device-mobile", "server": "server", "database": "database",
+        "cloud": "cloud", "house": "home", "sun": "sun", "document": "file-text", "box": "box", "money": "cash", "clock": "clock",
+        "lock": "lock", "idea": "bulb", "book": "book", "globe": "world", "heart": "heart", "car": "car", "bus": "bus",
+        "wheel": "steering-wheel", "gear": "settings", "fuel": "gas-station", "drop": "droplet", "tree": "tree", "fire": "flame",
+        "wind": "wind", "bolt": "bolt", "battery": "battery-2", "eye": "eye", "brain": "brain", "key": "key", "mail": "mail",
+        "chart": "chart-bar", "search": "search", "cart": "shopping-cart", "signal": "wifi", "food": "tools-kitchen-2",
+    ]
+
+    /// The picture for a part: the one it names (any of the library's thousands), else one its words suggest, else none
+    /// (it gets a numbered circle). A name from the library is used as it is; one of the few drawn in code is swapped
+    /// for the library's proper drawing of it when there is one.
+    public static func picture(for part: Part, library: SketchLibrary? = SketchLibrary.shared) -> String? {
+        func upgraded(_ name: String) -> String {
+            if let lib = library, let b = better[name], lib.has(b) { return b }
+            return name
+        }
+        if let p = part.prop?.trimmingCharacters(in: .whitespaces), !p.isEmpty {
+            if props.contains(p) { return upgraded(p) }
+            if let hit = library?.find(p) { return hit }
+        }
         // The label first, then the note; within them the earliest word that names something ("Sun heats the sea" is the sun).
         for text in [part.label, part.detail] {
             let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-            for w in words { if let hit = hints.first(where: { $0.1.contains(w) }) { return hit.0 } }
+            for w in words { if let hit = hints.first(where: { $0.1.contains(w) }) { return upgraded(hit.0) } }
+        }
+        // A thing the hints don't know, named in the label ("Rocket", "Guitar"): the library's drawing of it.
+        if let lib = library {
+            for w in part.label.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init) where w.count >= 4 {
+                if lib.has(w) { return w }
+            }
         }
         return nil
     }

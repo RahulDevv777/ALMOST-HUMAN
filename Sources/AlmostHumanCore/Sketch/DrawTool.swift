@@ -18,7 +18,7 @@ public enum DrawTool {
             declaration: ToolDeclaration(
                 name: "draw",
                 description: """
-                    Draw on your board, in the middle of the owner's screen, when they ask to see something drawn. You only say what is in the drawing; it is laid out and drawn for you in pencil, each part as you talk about it. Pick the kind that fits: flow (2-7 steps in order), cycle (3-6 steps that loop back), tree (2-10 parts: part 0 is the top, the others name their parent), compare (2-3 columns; detail = the points split by ;), sequence (1-8 messages, each label "Who → Whom: what", at most 4 who's), roadmap (3-8 topics of a lesson plan; current = the one they're on, from 0), code (code = the code, at most 16 short lines; 1-6 parts each about some lines, like "2-3", each with a detail: the plain-words note shown beside those lines), scene (1-5 things drawn as little pictures, prop from: \(Sketch.props.joined(separator: ", ")); detail = words on the arrow to the next one). Labels: a few words (at most 32 characters). say: exactly what you will say about that part, one to three short sentences; you will speak these lines word for word, in order, and they appear on the board as captions while you do. Set close to true to take the drawing away.
+                    Draw on your board, in the middle of the owner's screen, when they ask to see something drawn. You only say what is in the drawing; it is laid out and drawn for you in pencil, each part as you talk about it. Pick the kind that fits: flow (2-7 steps in order), cycle (3-6 steps that loop back), tree (2-10 parts: part 0 is the top, the others name their parent), compare (2-3 columns; detail = the points split by ;), sequence (1-8 messages, each label "Who → Whom: what", at most 4 who's), roadmap (3-8 topics of a lesson plan; current = the one they're on, from 0), code (code = the code, at most 16 short lines; 1-6 parts each about some lines, like "2-3", each with a detail: the plain-words note shown beside those lines), scene (1-5 real things drawn as pictures; prop = the thing in a word or two, any everyday object, animal, place, body part, vehicle or machine; detail = words on the arrow to the next one). Labels: a few words (at most 32 characters). say: exactly what you will say about that part, one to three short sentences; you will speak these lines word for word, in order, and they appear on the board as captions while you do. Set close to true to take the drawing away.
                     """,
                 parameters: .object([
                     "kind": .string("the kind of drawing", oneOf: Sketch.Kind.allCases.map(\.rawValue)),
@@ -29,7 +29,7 @@ public enum DrawTool {
                         "detail": .string("flow/tree: a short note; compare: points split by ;; scene: words on the arrow to the next; code: a short note"),
                         "parent": .integer("tree only: the part it hangs from"),
                         "lines": .string("code only: the lines it is about, like 2-3"),
-                        "prop": .string("scene only: what little picture to draw"),
+                        "prop": .string("scene only: what to draw, in a word or two (bicycle, tooth, rocket, coffee, plant): you have thousands of real drawings"),
                     ], required: ["label", "say"]), "the parts, in the order you'll talk about them"),
                     "code": .string("code only: the code, lines split by newlines"),
                     "current": .integer("roadmap only: the topic they're on, from 0"),

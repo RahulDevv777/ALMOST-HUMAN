@@ -17,6 +17,7 @@ for b in "$BIN"/*.bundle; do [ -e "$b" ] && cp -R "$b" "$APP/Contents/Resources/
 VERSION="$(tr -d '[:space:]' < VERSION)"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/almost-human-wake.wav Resources/almost-human-sleep.wav "$APP/Contents/Resources/"
+cp Resources/sketch-library.json Resources/sketch-library-LICENSE.txt "$APP/Contents/Resources/"
 sed "s/__VERSION__/$VERSION/g" Resources/Info.plist > "$APP/Contents/Info.plist"
 # Debug symbols carry this Mac's folder paths, and so the user's name. Strip them, and stop if any are left.
 strip -S "$APP/Contents/MacOS/AlmostHuman"

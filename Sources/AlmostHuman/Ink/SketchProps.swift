@@ -1,5 +1,6 @@
 import CoreGraphics
 import SwiftUI
+import AlmostHumanCore
 
 /// The little pictures a scene can use, drawn in pencil from a few lines each, in a 0-to-1 box.
 enum SketchProps {
@@ -85,10 +86,14 @@ enum SketchProps {
         }
     }
 
-    /// The prop drawn in pencil into `r`.
+    /// The prop drawn in pencil into `r`: the library's real drawing when it has one, stroke by stroke.
     static func path(_ name: String, in r: CGRect, seed: Int) -> Path {
         func at(_ p: CGPoint) -> CGPoint { CGPoint(x: r.minX + p.x * r.width, y: r.minY + p.y * r.height) }
         var out = Path()
+        if let strokes = SketchLibrary.shared?.strokes(name) {
+            for (i, s) in strokes.enumerated() { out.addPath(Pencil.line(s.map(at), seed: seed + i, wobble: 0.25)) }
+            return out
+        }
         for (i, s) in shapes(name).enumerated() {
             switch s {
             case .poly(let pts, let closed): out.addPath(Pencil.line(pts.map(at), seed: seed + i, closed: closed, wobble: 0.6))
