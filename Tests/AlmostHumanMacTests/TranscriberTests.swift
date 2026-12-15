@@ -26,3 +26,13 @@ import Testing
     #expect(!WhisperTranscriber.defaultBase.path.contains("/Documents/"))
     #expect(WhisperTranscriber.defaultBase.path.contains("Application Support/Almost Human"))
 }
+
+// 2026-12-15: words Whisper wrote for noise ("Sunday. He is a Sunday. He is a Sunday.") were answered as requests.
+@Test func whisperNoiseIsToldFromSpeech() {
+    #expect(WhisperTranscriber.isNoise(noSpeech: 0.8, avgLogprob: -1.4, compression: 1.2))
+    #expect(WhisperTranscriber.isNoise(noSpeech: 0.1, avgLogprob: -0.3, compression: 3.1))
+    #expect(!WhisperTranscriber.isNoise(noSpeech: 0.05, avgLogprob: -0.3, compression: 1.4))
+    // Unsure but clearly speech, or quiet but sure: kept.
+    #expect(!WhisperTranscriber.isNoise(noSpeech: 0.2, avgLogprob: -1.5, compression: 1.4))
+    #expect(!WhisperTranscriber.isNoise(noSpeech: 0.8, avgLogprob: -0.4, compression: 1.4))
+}

@@ -65,8 +65,18 @@ public actor WhisperTranscriber: Transcriber {
         try await prepare()
         guard let kit, !samples.isEmpty else { return "" }
         let results = await kit.transcribe(audioArrays: [samples])
-        let text = (results.first ?? nil)?.map(\.text).joined(separator: " ") ?? ""
+        let done = results.first ?? nil
+        // Only when every piece is what Whisper itself calls noise; otherwise the text is exactly as before.
+        let segments = done?.flatMap(\.segments) ?? []
+        if !segments.isEmpty, segments.allSatisfy({ Self.isNoise(noSpeech: $0.noSpeechProb, avgLogprob: $0.avgLogprob, compression: $0.compressionRatio) }) { return "" }
+        let text = done?.map(\.text).joined(separator: " ") ?? ""
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whisper's own test for words it wrote for sound that isn't speech (2026-12-15: a quiet room was answered):
+    /// probably no speech and unsure of the words, or the same words repeating.
+    static func isNoise(noSpeech: Float, avgLogprob: Float, compression: Float) -> Bool {
+        (noSpeech > 0.6 && avgLogprob < -1.0) || compression > 2.4
     }
 }
 
