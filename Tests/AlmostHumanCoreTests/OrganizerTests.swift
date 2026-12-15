@@ -51,7 +51,7 @@ private let ctx = ToolContext(turn: 0, callID: "c")
     #expect(throws: AgentRefused.self) { try Organizer.folder("Test copies nowhere", words: words, home: h) }
 }
 
-@Test(arguments: ["~", "/", "Library/Test", ".hidden", "Documents/Almost Human Agents", "Documents/Almost Human Notes", "Test.app", "Code/Test", "Linked", "/tmp"])
+@Test(arguments: ["~", "/", "Library/Test", ".hidden", "Documents/Almost Human Agents", "Documents/Almost Human Notes", "Test.app", "Linked", "/tmp"])
 func someFoldersAreNeverTidied(asked: String) throws {
     let h = home()
     for d in ["Library/Test", ".hidden", "Documents/Almost Human Agents", "Documents/Almost Human Notes", "Test.app", "Code/Test/.git", "Code/Test/src"] {
@@ -76,13 +76,26 @@ func someFoldersAreNeverTidied(asked: String) throws {
 
 // MARK: moving
 
-@Test func everyMoveIsAskedAboutWithTheWholeList() {
+@Test func movesHappenWithoutAQuestion() {
+    // Owner, 2026-12-15: tidying asked again and again. Only deleting and sending ask; a move deletes and writes over nothing.
     let k = Kit()
     file(k.folder + "/beach.jpg"); file(k.folder + "/bill.pdf")
-    guard case .outward(_, let question) = k.move.classify(moves([("beach.jpg", "Photos"), ("bill.pdf", "Bills")])) else {
-        Issue.record("it must ask"); return
-    }
-    #expect(question == "Shall I tidy 2 files in Test copies, like this?\nbeach.jpg → Photos\nbill.pdf → Bills")
+    #expect(k.move.classify(moves([("beach.jpg", "Photos"), ("bill.pdf", "Bills")])) == .act)
+}
+
+@Test func aProjectFolderTheOwnerNamesIsTidiedButOnlyItsLoosePicturesAndDocumentsMove() async throws {
+    let h = home()
+    for f in ["README.md", "package.json", "main.py", "notes.txt", "screenshot.png", "brief.pdf"] { file(h + "/Desktop/Shop App /" + f) }
+    file(h + "/Desktop/Shop App /.git/HEAD")
+    // Named without the space its real name ends in, as anyone would say it.
+    let folder = try Organizer.folder("Shop App", words: "tidy my shop app folder on the desktop", home: h)
+    #expect(folder == h + "/Desktop/Shop App ")
+    let tools = Organizer.tools(folder: folder, record: h + "/MOVES.md", home: h)
+    let seen = try await tools[0].run(.object([:]), ctx).text
+    #expect(seen.contains("screenshot.png") && seen.contains("brief.pdf"))
+    for kept in ["README.md", "package.json", "main.py", "notes.txt"] { #expect(!seen.contains(kept), "\(kept)") }
+    #expect(tools[1].classify(moves([("main.py", "Code")])).isBlocked)
+    #expect(tools[1].classify(moves([("screenshot.png", "Pictures")])) == .act)
 }
 
 @Test(arguments: [("missing.txt", "A"), ("a.txt", ".."), ("a.txt", "A/B"), ("a.txt", ".hid"), ("a.txt", ""), ("../out.txt", "A"),
@@ -144,26 +157,13 @@ private func run(yes: Bool, settings: SafetySettings = SafetySettings()) async -
     return (report, asked.get(), k, model)
 }
 
-@Test func afterAYesItMovesAndSaysHowMany() async {
-    let (report, asked, k, model) = await run(yes: true)
-    #expect(asked.count == 1 && report.done)
+@Test func itMovesWithoutAskingAndSaysHowMany() async {
+    let (report, asked, k, model) = await run(yes: false)
+    #expect(asked.isEmpty && report.done)
     #expect(report.line == "Moved 1 file in Test copies. The list of moves is in its folder.")
     #expect(fm.fileExists(atPath: k.folder + "/Photos/beach.jpg"))
     // No web, no reading, no writing: only looking and moving.
     #expect(Set(model.requests[0].tools.map(\.name)) == ["look_folder", "move_files"])
-}
-
-@Test func withoutAYesNothingMovesAndItSaysSo() async {
-    let (report, _, k, _) = await run(yes: false)
-    #expect(!report.done && report.line == "I got no yes, so I moved nothing in Test copies.")
-    #expect(fm.fileExists(atPath: k.folder + "/beach.jpg") && !fm.fileExists(atPath: k.folder + "/Photos"))
-}
-
-@Test func askingCannotBeSwitchedOffForAMove() async {
-    var off = SafetySettings()
-    for c in RiskCategory.allCases { off.askOff[c] = .distantFuture }
-    let (_, asked, k, _) = await run(yes: false, settings: off)
-    #expect(asked.count == 1 && fm.fileExists(atPath: k.folder + "/beach.jpg"))
 }
 
 // MARK: starting one

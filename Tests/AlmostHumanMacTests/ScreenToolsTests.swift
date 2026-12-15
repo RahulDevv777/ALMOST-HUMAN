@@ -45,3 +45,11 @@ private func tool(_ name: String) -> ToolSpec { ScreenTools.make(screen: FakeScr
     #expect(MacOpener.refusal(path: home + "/Downloads/setup.pkg", home: home) != nil)
     #expect(MacOpener.refusal(path: home + "/Documents/report.pdf", home: home) == nil)
 }
+
+@Test func finderAndICloudDriveOpenByName() {
+    // Owner's log, 2026-12-15: "Finder" and "iCloud Drive" weren't found by name.
+    #expect(MacOpener.findApp("Finder") != nil)
+    #expect(MacOpener.place("iCloud Drive", home: "/Users/x") == "/Users/x/Library/Mobile Documents/com~apple~CloudDocs")
+    #expect(MacOpener.place("my downloads folder", home: "/Users/x") == "/Users/x/Downloads")
+    #expect(MacOpener.place("Safari", home: "/Users/x") == nil)
+}

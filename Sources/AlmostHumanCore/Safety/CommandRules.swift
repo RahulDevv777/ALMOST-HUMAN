@@ -1,21 +1,13 @@
 import Foundation
 
-/// Decides, in code, what a shell command needs. A command runs without asking only when every piece
-/// of it is a known read-only command with plain arguments; anything else asks the owner first, and
-/// commands that touch secrets or need administrator rights are refused.
+/// Decides, in code, what a shell command needs. Owner's rule (2026-12-15): she asks only before something is deleted,
+/// written over or sent. Everything else runs. Still refused, never asked: administrator rights, saved passwords,
+/// secret and protected files (PathRules), and wildcards or whole-home searches that could reach them.
 ///
-/// An allow-list, not a deny-list: a full shell has too many ways to hide what it really runs
-/// (review of M3, BUGS.md #14).
+/// Anything that hides what it runs (code fed to a shell, a program or script she can't read first) still asks, because
+/// it could delete (review of M3, BUGS.md #14).
 public enum CommandRules {
     static let elevate: Set<String> = ["sudo", "su", "doas"]
-
-    /// Read-only commands that may run without asking.
-    static let readOnly: Set<String> = [
-        "ls", "pwd", "date", "cal", "df", "du", "whoami", "id", "hostname", "uname", "sw_vers", "uptime", "which", "echo", "printf",
-        "wc", "head", "tail", "cat", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "cut", "tr", "file", "stat", "ps", "mdfind", "mdls",
-        "system_profiler", "ifconfig", "host", "dig", "nslookup", "diff", "cmp", "basename", "dirname", "realpath", "true", "nproc",
-        "vm_stat", "sysctl", "pmset", "top", "ping", "find", "git", "brew", "python3", "python", "node", "ruby", "swift", "xcodebuild",
-    ]
 
     /// Starts the part of a question that is shown on the card and never said out loud.
     static let shownOnly = "\n\nThe exact command: "
@@ -23,33 +15,33 @@ public enum CommandRules {
     /// What is said out loud: the plain words, without the command.
     public static func aloud(_ question: String) -> String { question.components(separatedBy: shownOnly)[0] }
 
-    /// The yes-or-no question for a command, in words anyone can follow. Worked out here, not by the model, so it
-    /// can't be talked into calling a delete something harmless. Anything not understood is said to be so.
-    static func question(_ command: String) -> String {
-        let meanings: [(Set<String>, String)] = [
-            (["rm", "rmdir", "trash"], "delete files"),
-            (["mv", "cp"], "move or copy files"),
-            (["mkdir", "touch"], "make new files or folders"),
-            (["kill", "killall", "pkill"], "close a running app"),
-            (["curl", "wget"], "send or fetch something on the internet"),
-        ]
-        var found = Set<Int>(), unclear = command.contains("$(") || command.contains("`")
-        for words in split(command) {
-            guard let first = words.first.map({ ($0 as NSString).lastPathComponent }) else { continue }
-            if let i = meanings.firstIndex(where: { $0.0.contains(first) }) { found.insert(i) }
-            else if first == "osascript" || !readOnly.contains(first) || !readOnlyUse(first, Array(words.dropFirst())) { unclear = true }
+    /// What a command would do that needs a yes, in words anyone can follow.
+    enum Needs: Int, Comparable {
+        case delete, overwrite, send, power, unreadable
+        static func < (a: Needs, b: Needs) -> Bool { a.rawValue < b.rawValue }
+        var words: String {
+            switch self {
+            case .delete: "delete files"
+            case .overwrite: "write over a file you already have"
+            case .send: "send something off your Mac"
+            case .power: "turn off or restart your Mac"
+            case .unreadable: "run code I can't read first, which could change or delete things"
+            }
         }
-        if writesWithRedirect(unquoted(command)) { unclear = true }
-        var does = found.sorted().map { meanings[$0].1 }
+    }
+
+    /// The yes-or-no question for a command. Worked out here, not by the model, so it can't be talked into calling a
+    /// delete something harmless.
+    static func question(_ command: String, _ needs: Set<Needs>) -> String {
+        var does = needs.sorted().map(\.words)
         let apps = command.matches(of: /application "([A-Za-z ]+)"/).map { String($0.1) }
         if let app = apps.first { does.append("use your \(app) app") }
-        if unclear || does.isEmpty { does.append("do something I can't put simply, which could change or delete things") }
         return "Can I run a command on your Mac? It would \(does.joined(separator: ", and ")). Say yes or no, and if you're not sure, say no.\(shownOnly)\(command)"
     }
 
     public static func classify(_ command: String, folder: String = "~", home: String) -> RiskClass {
-        let ask = RiskClass.outward(.riskyCommand, summary: question(command))
         let pieces = split(command)
+        guard !pieces.isEmpty else { return .blocked("There's no command there.") }
         let base = PathRules.normalize(expand(folder, home: home), home: home)
 
         // 1. Refusals, checked on every word first.
@@ -59,6 +51,7 @@ public enum CommandRules {
                 guard !w.hasPrefix("-"), !w.contains("://"), !w.isEmpty else { continue }
                 let path = w.hasPrefix("/") ? w : base + "/" + w
                 if case .block(let r) = PathRules.check(path, mode: .read, home: home).verdict { return .blocked(r) }
+                if w.contains(where: { "*?[{".contains($0) }), let why = wildcardReachesSecrets(w, base: base, home: home) { return .blocked(why) }
             }
             if let first = words.first, elevate.contains((first as NSString).lastPathComponent) {
                 return .blocked("I don't run commands as administrator. Run that one yourself.")
@@ -66,53 +59,227 @@ public enum CommandRules {
             if words.first == "security", words.contains(where: { $0.hasPrefix("find-") && $0.hasSuffix("-password") || $0 == "dump-keychain" }) {
                 return .blocked("That reads saved passwords, so I don't run it.")
             }
+            if let name = words.first, searchesTooMuch(name, Array(words.dropFirst()), base: base, home: home) {
+                return .blocked("That would search through your whole home folder, key files too. Tell me which folder to look in.")
+            }
+        }
+        // Nothing is ever written into a protected place, even added to the end (a login file runs at every start).
+        for t in writeTargets(command, pieces: pieces) + appendTargets(command) {
+            let w = expand(t, home: home)
+            let path = PathRules.normalize(w.hasPrefix("/") ? w : base + "/" + w, home: home)
+            if path == "/dev/null" { continue }
+            if case .block(let r) = PathRules.check(path, mode: .write(exists: FileManager.default.fileExists(atPath: path)), home: home).verdict { return .blocked(r) }
+        }
+        // Commands run inside this one are judged like it.
+        for inner in innerCommands(command) where !inner.isEmpty {
+            let r = classify(inner, folder: folder, home: home)
+            if r != .act { return r }
         }
 
-        // 2. Anything that hides the real command or writes somewhere asks.
-        let bare = unquoted(command)
-        if command.contains("$(") || command.contains("`") || bare.contains("<(") || bare.contains(">(") { return ask }
-        if bare.replacingOccurrences(of: "${HOME}", with: "").replacingOccurrences(of: "$HOME", with: "").contains("$") { return ask }
-        if bare.contains(where: { "*?[{".contains($0) }) { return ask }
-        if writesWithRedirect(bare) { return ask }
-        // zsh runs code from a bracket stuck to a file name ("ls x(+cmd)").
-        if bare.contains("(") { return ask }
-        if backgrounds(bare) { return ask }
-
-        // 3. Every piece must be a known read-only command used read-only.
-        for words in pieces {
-            // What a checked redirect leaves behind as its own piece: "/dev/null", or "1" from "2>&1".
-            if words == ["/dev/null"] || words.allSatisfy({ $0.allSatisfy(\.isNumber) }) { continue }
-            guard let name = words.first, !name.contains("="), readOnly.contains(name) else { return ask }
-            if !readOnlyUse(name, Array(words.dropFirst())) { return ask }
-            if searchesTooMuch(name, Array(words.dropFirst()), base: base, home: home) { return ask }
-        }
-        return pieces.isEmpty ? ask : .act
+        // 2. Only deleting, writing over and sending ask; and what can't be read first, because it could delete.
+        let needs = needs(command, pieces: pieces, base: base, home: home)
+        return needs.isEmpty ? .act : .outward(.riskyCommand, summary: question(command, needs))
     }
 
-    static func readOnlyUse(_ name: String, _ args: [String]) -> Bool {
-        // A one-dash switch bundle ("-Ir") holding any of these letters, or a long switch starting like this.
-        func has(_ letters: String, _ long: [String] = []) -> Bool {
-            args.contains { a in long.contains { a.hasPrefix($0) } || a.hasPrefix("-") && !a.hasPrefix("--") && a.contains { letters.contains($0) } }
+    static let deleteWords: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm", "trash", "dd", "truncate", "-delete", "--delete",
+                                          "--delete-after", "--delete-before", "--remove-source-files", "uninstall", "rmtree", "delete"]
+    static let shells: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"]
+    static let interpreters: Set<String> = ["python", "python3", "perl", "ruby", "node", "php", "osascript", "lua"]
+
+    static func needs(_ command: String, pieces: [[String]], base: String, home: String) -> Set<Needs> {
+        var out = Set<Needs>()
+        // Every word anywhere, quotes, variables and brackets taken apart: a delete hidden in a string still counts.
+        let tokens = Set(command.lowercased().split(whereSeparator: { " \t\n;|&()`$\"'=<>+{}:,".contains($0) }).map { ($0 as Substring).split(separator: "/").last.map(String.init) ?? "" })
+        if !tokens.isDisjoint(with: deleteWords) { out.insert(.delete) }
+        let bare = unquoted(command)
+        // Fed through a pipe into a shell or a language: what runs isn't on the line.
+        let runners = (shells.union(interpreters).union(["eval", "source", "xargs"])).joined(separator: "|")
+        if bare.range(of: #"\|\s*(env\s+|exec\s+|command\s+|nice\s+)*(/[^\s]*/)?("# + runners + #")(\s|$)"#, options: .regularExpression) != nil { out.insert(.unreadable) }
+        if bare.contains("<(") || bare.contains(">(") { out.insert(.unreadable) }
+        // A bracket stuck to a word is a zsh glob qualifier, which can run code ("ls x(+cmd)").
+        if bare.range(of: #"[^\s;|&(]\("#, options: .regularExpression) != nil, !bare.contains("$(") { out.insert(.unreadable) }
+        for t in writeTargets(command, pieces: pieces) {
+            let w = expand(t, home: home)
+            let path = PathRules.normalize(w.hasPrefix("/") ? w : base + "/" + w, home: home)
+            if path != "/dev/null", FileManager.default.fileExists(atPath: path) { out.insert(.overwrite) }
         }
-        switch name {
-        case "find": return !args.contains { ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"].contains($0) }
-        case "rg": return !args.contains { $0.hasPrefix("--pre") }   // --pre runs a program on every file
-        case "uniq": return args.filter { !$0.hasPrefix("-") }.count <= 1   // a second name is the file it writes
-        case "file": return !has("C", ["--compile"])
-        case "git":
-            guard let sub = args.first, !sub.hasPrefix("-"), !has("", ["--output", "--ext-diff"]) else { return false }
-            if sub == "branch" { return !args.contains { $0.hasPrefix("-") && $0 != "-a" && $0 != "-v" && $0 != "-r" } }
-            if sub == "remote" { return args.dropFirst().allSatisfy { $0 == "-v" } }
-            return ["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "shortlog", "describe"].contains(sub)
-        case "brew": return args.first.map { ["list", "info", "search", "outdated", "config", "--version", "deps", "leaves"].contains($0) } ?? false
-        case "python3", "python", "node", "ruby", "swift", "xcodebuild": return args == ["--version"] || args == ["-V"] || args == ["-version"]
-        case "sysctl": return !args.contains { $0.contains("=") || $0 == "-w" }
-        case "pmset": return args.first == "-g"
-        case "top": return args.contains("-l")
-        case "ping": return args.contains("-c")
-        case "sort": return !has("o", ["--output", "--compress-program"])
-        default: return true
+        for words in pieces {
+            guard let first = words.first else { continue }
+            let name = (first as NSString).lastPathComponent.lowercased()
+            let args = Array(words.dropFirst())
+            if first.hasPrefix("$") { out.insert(.unreadable) }
+            if (shells.contains(name) || interpreters.contains(name)) && args.isEmpty { out.insert(.unreadable) }
+            switch name {
+            case "mail", "mailx", "sendmail", "mutt": out.insert(.send)
+            case "eval", "source", ".", "xargs": out.insert(.unreadable)
+            case _ where shells.contains(name):
+                // "bash -c '…'" is judged by its words (above); a script file can't be read first.
+                if !args.contains("-c"), args.contains(where: { !$0.hasPrefix("-") }) { out.insert(.unreadable) }
+            case _ where interpreters.contains(name) && name != "osascript":
+                let code = args.firstIndex(where: { $0 == "-c" || $0 == "-e" }).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+                if let code {
+                    if code.range(of: #"remove|unlink|rmtree|rmdir|rename|replace|truncate|delete|write|open\(.*['\"][wa]|system|popen|subprocess|exec|spawn|child_process|fs\.|urlopen|requests\.|fetch\("#, options: .regularExpression) != nil { out.insert(.unreadable) }
+                } else if !args.isEmpty, !args.allSatisfy({ ["--version", "-V", "-version"].contains($0) }) { out.insert(.unreadable) }
+            case "osascript":
+                if tokens.contains("delete") || tokens.contains("trash") || tokens.contains("empty") { out.insert(.delete) }
+                if tokens.contains("send") || tokens.contains("reply") || tokens.contains("forward") { out.insert(.send) }
+                if tokens.contains("script") { out.insert(.unreadable) }
+            case "find":
+                if args.contains(where: { ["-exec", "-execdir", "-ok", "-okdir"].contains($0) }) { out.insert(.unreadable) }
+            case "git":
+                let all = Set(args)
+                if all.contains("push") { out.insert(.send) }
+                if all.contains("clean") || all.contains("--hard") || (all.contains("branch") && (all.contains("-D") || all.contains("-d")))
+                    || ((all.contains("checkout") || all.contains("restore")) && (all.contains(".") || all.contains("--")))
+                    || (all.contains("stash") && (all.contains("drop") || all.contains("clear"))) { out.insert(.delete) }
+            case "gh":
+                if !args.contains(where: { ["view", "list", "status", "diff", "checks", "--version", "auth"].contains($0) }) || args.contains("create") || args.contains("comment") || args.contains("merge") { out.insert(.send) }
+            case "curl":
+                if args.contains(where: { a in ["-d", "-F", "-T", "--data", "--form", "--upload-file", "--json"].contains(where: { a == $0 || a.hasPrefix($0 + "=") || a.hasPrefix("--data") }) })
+                    || zip(args, args.dropFirst()).contains(where: { ($0 == "-X" || $0 == "--request") && ["POST", "PUT", "DELETE", "PATCH"].contains($1.uppercased()) }) { out.insert(.send) }
+            case "wget":
+                if args.contains(where: { $0.hasPrefix("--post") || $0.hasPrefix("--method") || $0.hasPrefix("--body") }) { out.insert(.send) }
+            case "scp", "sftp", "ftp", "nc", "ncat", "telnet": out.insert(.send)
+            case "rsync":
+                if args.dropFirst().contains(where: { !$0.hasPrefix("-") && !$0.hasPrefix("/") && !$0.hasPrefix("~") && $0.contains(":") }) { out.insert(.send) }
+            case "sed", "perl":
+                if args.contains(where: { $0 == "-i" || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("i") && name == "sed") || $0.hasPrefix("-pi") || $0.hasPrefix("--in-place") }) { out.insert(.overwrite) }
+            case "shutdown", "reboot", "halt", "poweroff": out.insert(.power)
+            case "diskutil":
+                if args.contains(where: { $0.lowercased().hasPrefix("erase") || $0.lowercased().hasPrefix("partition") || $0.lowercased() == "reformat" }) { out.insert(.delete) }
+            case "open":
+                let runs: Set<String> = ["command", "sh", "tool", "pkg", "mpkg", "workflow", "terminal"]
+                if args.contains(where: { runs.contains(($0 as NSString).pathExtension.lowercased()) }) { out.insert(.unreadable) }
+            case "rg":
+                if args.contains(where: { $0.hasPrefix("--pre") }) { out.insert(.unreadable) }
+            case "sort":
+                if args.contains(where: { $0.hasPrefix("--compress-program") }) { out.insert(.unreadable) }
+            default: break
+            }
         }
+        return out
+    }
+
+    /// The files a command would write to, from redirects and from what common commands write.
+    static func writeTargets(_ command: String, pieces: [[String]]) -> [String] {
+        var out: [String] = []
+        // Redirects that write over: ">" and ">|" and "&>", not ">>" (adds to the end) or a copy like "2>&1".
+        let bare = unquoted(command)
+        if let re = try? NSRegularExpression(pattern: #"(?<![>])(?:[0-9&]?>\|?)(?![>&])\s*([^\s;|&<>]+)"#) {
+            for m in re.matches(in: bare, range: NSRange(bare.startIndex..., in: bare)) {
+                guard let r = Range(m.range(at: 1), in: bare) else { continue }
+                // Read the name from the command itself: quotes were blanked in `bare`.
+                if let real = Range(m.range(at: 1), in: command) { out.append(String(command[real]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))) } else { out.append(String(bare[r])) }
+            }
+        }
+        for words in pieces {
+            guard let first = words.first else { continue }
+            let name = (first as NSString).lastPathComponent
+            let args = Array(words.dropFirst())
+            let plain = args.filter { !$0.hasPrefix("-") }
+            func value(after flags: [String]) -> [String] {
+                var v: [String] = []
+                for (i, a) in args.enumerated() {
+                    for f in flags {
+                        if a == f, i + 1 < args.count { v.append(args[i + 1]) }
+                        else if f.hasPrefix("--"), a.hasPrefix(f + "=") { v.append(String(a.dropFirst(f.count + 1))) }
+                    }
+                }
+                return v
+            }
+            switch name {
+            case "tee": if !args.contains(where: { $0 == "-a" || $0 == "--append" }) { out += plain }
+            case "sort":
+                out += value(after: ["--output"])
+                // "-o file", "-uo file", "-ofile".
+                for (i, a) in args.enumerated() where a.hasPrefix("-") && !a.hasPrefix("--") {
+                    guard let o = a.firstIndex(of: "o") else { continue }
+                    let rest = a[a.index(after: o)...]
+                    if !rest.isEmpty { out.append(String(rest)) } else if i + 1 < args.count { out.append(args[i + 1]) }
+                }
+            case "uniq": if plain.count > 1 { out.append(plain[1]) }
+            case "git": out += value(after: ["--output"])
+            case "find": out += value(after: ["-fprint", "-fprint0", "-fprintf", "-fls"])
+            case "curl": out += value(after: ["-o", "--output"])
+            case "wget": out += value(after: ["-O", "--output-document"])
+            case "dd": out += args.filter { $0.hasPrefix("of=") }.map { String($0.dropFirst(3)) }
+            case "cp", "mv", "ln", "ditto", "install", "rsync":
+                guard plain.count >= 2, !args.contains("-n"), !args.contains("--no-clobber"), let dest = plain.last else { break }
+                out.append(dest)
+                // Into a folder: each thing lands under its own name there.
+                out += plain.dropLast().map { dest + "/" + ($0 as NSString).lastPathComponent }
+            default: break
+            }
+        }
+        return out
+    }
+
+    /// Files a command adds to the end of: ">>" and "tee -a".
+    static func appendTargets(_ command: String) -> [String] {
+        var out: [String] = []
+        let bare = unquoted(command)
+        if let re = try? NSRegularExpression(pattern: #"[0-9&]?>>\s*([^\s;|&<>]+)"#) {
+            for m in re.matches(in: bare, range: NSRange(bare.startIndex..., in: bare)) {
+                if let real = Range(m.range(at: 1), in: command) { out.append(String(command[real]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))) }
+            }
+        }
+        for words in split(command) where words.first.map({ ($0 as NSString).lastPathComponent }) == "tee" && words.contains(where: { $0 == "-a" || $0 == "--append" }) {
+            out += words.dropFirst().filter { !$0.hasPrefix("-") }
+        }
+        return out
+    }
+
+    /// Commands inside this one: "$(…)", backticks, and the text given to "sh -c".
+    static func innerCommands(_ command: String) -> [String] {
+        var out: [String] = []
+        let c = Array(command)
+        var i = 0
+        while i < c.count {
+            if c[i] == "$", i + 1 < c.count, c[i + 1] == "(" {
+                var depth = 1, j = i + 2
+                while j < c.count, depth > 0 { if c[j] == "(" { depth += 1 } else if c[j] == ")" { depth -= 1 }; j += 1 }
+                out.append(String(c[(i + 2)..<max(i + 2, j - 1)]))
+                i = j
+            } else if c[i] == "`" {
+                var j = i + 1
+                while j < c.count, c[j] != "`" { j += 1 }
+                out.append(String(c[(i + 1)..<min(j, c.count)]))
+                i = j + 1
+            } else { i += 1 }
+        }
+        for words in split(command) {
+            guard let first = words.first, shells.contains((first as NSString).lastPathComponent),
+                  let k = words.firstIndex(of: "-c"), k + 1 < words.count else { continue }
+            out.append(words[k + 1])
+        }
+        return out.filter { $0 != command }
+    }
+
+    /// A wildcard that could reach a hidden or Library folder, or a key file, is refused: it can't be checked word by word.
+    static func wildcardReachesSecrets(_ word: String, base: String, home: String) -> String? {
+        let path = PathRules.normalize(word.hasPrefix("/") ? word : base + "/" + word, home: home)
+        let refused = "I don't use wildcards on hidden or Library folders, where keys are kept."
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.contains(where: { $0.hasPrefix(".") && $0 != "." && $0 != ".." || ($0.first.map { "[{".contains($0) } == true && $0.contains(".")) || $0.contains("{.") || $0.contains(",.") }) { return refused }
+        if path.hasPrefix(home + "/Library") || path == home + "/Library" { return refused }
+        // "**" walks down through everything under where it starts.
+        if let star = path.range(of: "**") {
+            let from = String(path[..<star.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if ("/" + from == home) || home.hasPrefix("/" + from + "/") || from.isEmpty { return refused }
+        }
+        // What it matches now, each checked like a named file.
+        var g = glob_t()
+        defer { globfree(&g) }
+        if glob(path, GLOB_BRACE | GLOB_NOSORT, nil, &g) == 0 {
+            for k in 0..<Int(g.gl_pathc) {
+                guard let p = g.gl_pathv[k].map({ String(cString: $0) }) else { continue }
+                // A folder matched by a wildcard isn't read by it; only files are.
+                var dir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: p, isDirectory: &dir), dir.boolValue { continue }
+                if case .block(let r) = PathRules.check(p, mode: .read, home: home).verdict { return r }
+            }
+        }
+        return nil
     }
 
     /// A search through a whole tree prints what is in the files, key files too. Fine in a folder the owner named;
@@ -141,30 +308,6 @@ public enum CommandRules {
             let inside = path.dropFirst(home.count + 1).split(separator: "/")
             return inside.first == "Library" || inside.contains { $0.hasPrefix(".") }
         }
-    }
-
-    /// `>` or `>>` anywhere, except `2>&1`-style copies and output thrown away into /dev/null.
-    static func writesWithRedirect(_ bare: String) -> Bool {
-        guard let re = try? NSRegularExpression(pattern: #"[0-9&]?>>?\|?\s*(&[0-9-]|[^\s;|&]*)"#) else { return true }
-        for m in re.matches(in: bare, range: NSRange(bare.startIndex..., in: bare)) {
-            guard let r = Range(m.range(at: 1), in: bare) else { return true }
-            let target = String(bare[r])
-            if target.hasPrefix("&"), target.count == 2 { continue }
-            if target == "/dev/null" { continue }
-            return true
-        }
-        return false
-    }
-
-    /// A lone `&` (a job left running), not `&&` or a `2>&1` copy.
-    static func backgrounds(_ bare: String) -> Bool {
-        let s = Array(bare)
-        for (i, c) in s.enumerated() where c == "&" {
-            let prev = i > 0 ? s[i - 1] : " ", next = i + 1 < s.count ? s[i + 1] : " "
-            if prev == "&" || next == "&" || prev == ">" || next == ">" { continue }
-            return true
-        }
-        return false
     }
 
     // MARK: splitting

@@ -79,11 +79,15 @@ public struct MacOpener: Opener {
             try await openURL(url, with: appURL)
             return "Opened \(url.host ?? url.absoluteString)\(app.map { " in \($0)" } ?? "")."
         }
-        let path = (t as NSString).expandingTildeInPath
-        if t.hasPrefix("/") || t.hasPrefix("~"), FileManager.default.fileExists(atPath: path) {
-            if let why = Self.refusal(path: path, home: NSHomeDirectory()) { throw ScreenError(errorDescription: why) }
-            try await openURL(URL(fileURLWithPath: path), with: appURL)
-            return "Opened \((path as NSString).lastPathComponent)."
+        let place = Self.place(t, home: NSHomeDirectory())
+        let path = place ?? (t as NSString).expandingTildeInPath
+        if place != nil || t.hasPrefix("/") || t.hasPrefix("~"), FileManager.default.fileExists(atPath: path) {
+            // A folder opens in Finder straight away; asking the Mac to "open" an iCloud folder could hang (owner's log, 2026-12-15).
+            var dir: ObjCBool = false
+            let isFolder = FileManager.default.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
+            if !(isFolder && place != nil), let why = Self.refusal(path: path, home: NSHomeDirectory()) { throw ScreenError(errorDescription: why) }
+            try await openURL(URL(fileURLWithPath: path), with: appURL ?? (isFolder ? Self.findApp("Finder") : nil))
+            return "Opened \(place != nil ? t : (path as NSString).lastPathComponent)."
         }
         guard let found = Self.findApp(t) else { throw ScreenError(errorDescription: "I can't find an app, file or website called \(t).") }
         let config = NSWorkspace.OpenConfiguration()
@@ -125,10 +129,23 @@ public struct MacOpener: Opener {
         return nil
     }
 
+    /// Places everyone calls by name: iCloud Drive and the usual folders.
+    static func place(_ name: String, home: String) -> String? {
+        var n = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for w in ["my ", "the "] where n.hasPrefix(w) { n = String(n.dropFirst(w.count)) }
+        if n.hasSuffix(" folder") { n = String(n.dropLast(7)) }
+        switch n {
+        case "icloud", "icloud drive", "i cloud", "i cloud drive": return home + "/Library/Mobile Documents/com~apple~CloudDocs"
+        case "desktop", "downloads", "documents", "pictures", "music", "movies": return home + "/" + n.capitalized
+        case "home": return home
+        default: return nil
+        }
+    }
+
     static func findApp(_ name: String) -> URL? {
         let n = name.lowercased().replacingOccurrences(of: ".app", with: "")
         let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
-                    NSHomeDirectory() + "/Applications"]
+                    NSHomeDirectory() + "/Applications", "/System/Library/CoreServices"]
         for dir in dirs {
             guard let items = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
             if let hit = items.first(where: { $0.lowercased() == n + ".app" }) { return URL(fileURLWithPath: dir).appendingPathComponent(hit) }

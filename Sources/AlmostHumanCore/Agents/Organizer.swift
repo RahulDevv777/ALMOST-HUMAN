@@ -1,20 +1,27 @@
 import Foundation
 
-/// The organizer: tidies one folder the owner named. It sees names, never contents, and every move waits for a yes.
+/// The organizer: tidies one folder the owner named. It sees names, never contents. Moves happen without a question
+/// (owner, 2026-12-15: only deleting and sending ask); nothing is ever deleted or written over, and every move is written down.
 public enum Organizer {
     static let atMost = 20, listed = 150
     private static let halfDone: Set<String> = ["crdownload", "download", "part", "partial"]
     private static let packages: Set<String> = ["app", "bundle", "framework", "photoslibrary", "musiclibrary", "tvlibrary",
                                                 "xcodeproj", "xcworkspace", "playground", "rtfd", "pages", "numbers", "key"]
     private static let usual = ["Desktop", "Documents", "Downloads"]
+    /// In a code project only these loose things move: pictures, documents, recordings, archives. Code, settings and
+    /// the project's own files stay exactly where they are.
+    static let looseKinds: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "webp", "tiff", "bmp", "pdf", "doc", "docx", "xls", "xlsx",
+                                          "ppt", "pptx", "rtf", "odt", "mov", "mp4", "m4v", "mp3", "wav", "m4a", "aac", "zip", "dmg", "rar", "7z"]
+    private static let projectMarks = [".git", "package.json", "pyproject.toml", "Package.swift", "Cargo.toml", "go.mod", "Makefile",
+                                       "requirements.txt", "pom.xml", "build.gradle", "Gemfile", "composer.json"]
 
     /// The folder to tidy, from the model's wording of it. It must be named in the owner's own words.
     public static func folder(_ asked: String, words: String, home: String, to verb: String = "organize") throws -> String {
         let asked = asked.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !asked.isEmpty else { throw AgentRefused.badFolder("Say which folder to \(verb).") }
-        var path = PathRules.normalize(asked, home: home)
+        var path = withSpaces(PathRules.normalize(asked, home: home))
         if !asked.hasPrefix("/"), !asked.hasPrefix("~"), !isFolder(path),
-           let found = usual.map({ PathRules.normalize($0 + "/" + asked, home: home) }).first(where: isFolder) { path = found }
+           let found = usual.map({ withSpaces(PathRules.normalize($0 + "/" + asked, home: home)) }).first(where: isFolder) { path = found }
         guard isFolder(path) else { throw AgentRefused.badFolder("I can't find a folder called \(asked).") }
         // The Mac finds it whatever the capitals; from here on it goes by its name on disk (BUG-50). A link leads
         // to a different name, so it still differs below.
@@ -28,7 +35,28 @@ public enum Organizer {
         return path
     }
 
-    /// A folder of the owner's own under home: not hidden, linked, Library, an app or package, a code project or Almost Human's.
+    /// The folder as it is really named when the only difference is spaces at the end ("Project Alpha "), which no one says aloud.
+    static func withSpaces(_ path: String) -> String {
+        guard !isFolder(path) else { return path }
+        let parent = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent.lowercased()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
+        return names.first { $0.trimmingCharacters(in: .whitespaces).lowercased() == name && isFolder(parent + "/" + $0) }.map { parent + "/" + $0 } ?? path
+    }
+
+    /// A code project: a git folder on the way up, or a project file in it.
+    static func isProject(_ folder: String, home: String) -> Bool {
+        if projectMarks.contains(where: { FileManager.default.fileExists(atPath: folder + "/" + $0) }) { return true }
+        let root = PathRules.resolved(home)
+        var up = (folder as NSString).deletingLastPathComponent
+        while up.count > root.count {
+            if FileManager.default.fileExists(atPath: up + "/.git") { return true }
+            up = (up as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
+    /// A folder of the owner's own under home: not hidden, linked, Library, an app or package, or Almost Human's.
+    /// A code project is allowed when they name it; only its loose pictures and documents move (see `movable`).
     static func ordinaryPlace(_ path: String, home: String) -> Bool {
         let root = PathRules.resolved(home)
         // A link anywhere on the way would make it some other folder.
@@ -37,11 +65,6 @@ public enum Organizer {
         guard parts.first?.lowercased() != "library", !parts.contains(where: { $0.hasPrefix(".") || isPackage($0) }) else { return false }
         let relative = parts.joined(separator: "/").lowercased()
         for own in ["applications", "documents/almost human agents", "documents/almost human notes"] where relative == own || relative.hasPrefix(own + "/") { return false }
-        var up = path
-        while up.count > root.count {
-            if FileManager.default.fileExists(atPath: up + "/.git") { return false }
-            up = (up as NSString).deletingLastPathComponent
-        }
         if case .block = PathRules.check(path + "/x", mode: .write(exists: false), home: home).verdict { return false }
         return true
     }
@@ -59,7 +82,9 @@ public enum Organizer {
     }
 
     private static func movable(_ name: String, in folder: String, home: String) -> Bool {
-        guard plain(name), !halfDone.contains((name as NSString).pathExtension.lowercased()), type(folder + "/" + name) == .typeRegular else { return false }
+        let kind = (name as NSString).pathExtension.lowercased()
+        guard plain(name), !halfDone.contains(kind), type(folder + "/" + name) == .typeRegular else { return false }
+        if isProject(folder, home: home), !looseKinds.contains(kind) { return false }
         return PathRules.check(folder + "/" + name, mode: .read, home: home).verdict == .allow
     }
 
@@ -105,7 +130,6 @@ public enum Organizer {
     /// `record`: where each move is written down. `moved`: told how many really moved.
     static func tools(folder: String, record: String, home: String, moved: @escaping @Sendable (Int) -> Void = { _ in },
                       refused: @escaping @Sendable (String) -> Void = { _ in }) -> [ToolSpec] {
-        let name = (folder as NSString).lastPathComponent
         let look = ToolSpec(
             declaration: ToolDeclaration(name: "look_folder", description: "The names and dates of the files in the folder you are organizing.",
                                          parameters: .object([:])),
@@ -113,14 +137,13 @@ public enum Organizer {
         let move = ToolSpec(
             declaration: ToolDeclaration(
                 name: "move_files",
-                description: "Move files of this folder into folders inside it. The owner is shown the whole list and must say yes. At most \(atMost) at a time. Nothing is deleted or written over.",
+                description: "Move files of this folder into folders inside it. They move at once, and every move is written down. At most \(atMost) at a time. Nothing is deleted or written over.",
                 parameters: .object(["moves": .array(of: .object(["file": .string("its name as listed"), "into": .string("a folder name, such as Photos")],
                                                                  required: ["file", "into"]))], required: ["moves"])),
             classify: { a in
                 do {
-                    let list = try read(a, folder: folder, home: home)
-                    let head = "Shall I tidy \(count(list.count)) in \(name), like this?"
-                    return .outward(.overwrite, summary: ([head] + list.map { "\($0.file) → \($0.into)" }).joined(separator: "\n"))
+                    _ = try read(a, folder: folder, home: home)
+                    return .act
                 } catch {
                     refused((error as? Bad)?.code ?? "other")
                     return .blocked((error as? Bad)?.why ?? "That isn't a move I can make.")
