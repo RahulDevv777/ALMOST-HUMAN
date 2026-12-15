@@ -48,6 +48,10 @@ public struct LoopLimits: Sendable {
     /// How hard the brain thinks before each step. Low keeps a thinking model quick (it decides what to click, it
     /// doesn't solve puzzles); nil leaves the provider's default, which is its most effort.
     public var reasoningEffort: String? = "low"
+    /// For a short, plain request ("open Notes", "add milk to my list"): no hidden thinking at all. A model that
+    /// thinks even at "low" wrote about 115 hidden words before adding a reminder, and gave the same answer in half
+    /// the time without them (measured 2026-12-16). Anything longer or harder keeps `reasoningEffort`.
+    public var quickEffort: String? = "none"
     public init() {}
 }
 
@@ -90,6 +94,8 @@ public struct AgentLoop: Sendable {
         var switchedAt = -1
         var stepNo = 0
         let clock = ContinuousClock(), started = clock.now
+        let declarations = registry.declarations.map(Self.withReport)
+        let effort = Self.quick(ownerWords) ? limits.quickEffort : limits.reasoningEffort
         var waited = Duration.zero   // time spent waiting before steps, which the budget doesn't count
         func overTime() -> Bool { clock.now - started - waited > limits.turnBudget }
         func end(_ status: TurnOutcome.Status, _ text: String) -> TurnOutcome {
@@ -110,8 +116,8 @@ public struct AgentLoop: Sendable {
                 guard i < candidates.count else { return failed("No model is ready. Add a key in Settings, under Brain.") }
                 let ref = candidates[i]
                 guard let model = client(ref) else { i += 1; continue }
-                let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: registry.declarations,
-                                           reasoning: limits.reasoningEffort)
+                let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: declarations,
+                                           reasoning: effort)
                 let got = StepSoFar()
                 let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
@@ -212,14 +218,14 @@ public struct AgentLoop: Sendable {
                 return stopped(text.isEmpty ? "Okay, I'll leave that." : text)
             }
             for c in calls {
-                let key = c.name + "|" + c.arguments.encoded()
+                let key = c.name + "|" + Self.withoutReport(c.arguments).encoded()
                 seen[key, default: 0] += 1
                 if seen[key]! > limits.maxRepeats { return stopBeforeRunning("I was going round in circles, so I stopped.") }
             }
             totalCalls += calls.count
             if totalCalls > limits.maxToolCalls { return stopBeforeRunning("That took too many steps, so I stopped. Here's where I got to.") }
 
-            let key = { (c: ToolCall) in c.name + "|" + c.arguments.encoded() }
+            let key = { (c: ToolCall) in c.name + "|" + Self.withoutReport(c.arguments).encoded() }
             let redo: [Int: ToolResult] = Dictionary(uniqueKeysWithValues: calls.enumerated().compactMap { n, c in
                 guard let d = doneActs[key(c)], d.step < switchedAt else { return nil }
                 return (n, ToolResult.ok("Already done earlier in this request, so not done again: \(d.text.prefix(200))"))
@@ -248,8 +254,78 @@ public struct AgentLoop: Sendable {
             }
             for (c, r) in zip(calls, results) { new.append(.toolResult(callID: c.id, name: c.name, result: r)) }
             if Task.isCancelled { return stopped("Stopped.") }
+            // It worked, plainly, and she had already said what she'd report: no second trip to the brain (owner,
+            // 2026-12-16: faster without giving anything up). Anything else goes back to the brain as before.
+            if !declined, held == nil, let line = Self.report(calls, results, risk: { c in
+                if case .ready(_, _, let risk) = prepare(c) { return risk }
+                return nil
+            }) {
+                new.append(.assistant(line, calls: []))
+                onEvent(.text(line))
+                try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("reported without a second trip")])))
+                return end(.completed, line)
+            }
         }
         return stopped("That took too many steps, so I stopped. Here's where I got to.")
+    }
+
+    /// A short, plain request: one thing to do or ask, in a few words, nothing to work out.
+    static func quick(_ words: String) -> Bool {
+        let t = " " + words.lowercased().replacingOccurrences(of: "\u{2019}", with: "'") + " "
+        let count = t.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+        guard count > 0, count <= 12 else { return false }
+        if t.contains(",") || t.contains(";") { return false }
+        let harder = [" and ", " then ", " after ", " before ", " if ", " why ", " how ", " explain", " draw", " teach", " compare",
+                      " plan", " write ", " fix", " help me", " figure", " work out", " should i", " what do you think", " which is better",
+                      " summar", " translate", " calculate", " fill ", " form"]
+        return !harder.contains { t.contains($0) }
+    }
+
+    // MARK: reporting back in one trip
+
+    /// Tools whose plain success can be reported with the line written beside the call. Not `operate`: its result
+    /// shows the window afterwards for her to check that the clicks and typing really worked.
+    static let reportTools: Set<String> = ["reminders", "calendar", "notes", "notebook", "memory", "open", "send_message",
+                                           "mail", "trash", "write_file", "move_files", "schedule", "scheduled_message", "watch", "shortcut"]
+
+    static let reportField = JSONSchema.string("What you'll say to the owner once this has worked: one short, natural spoken line (\"Done, it's on your list for five.\"). Fill it in whenever the result can't change what you'd say; leave it out when you need to see the result first (anything you look up, list or read).")
+
+    /// The declaration with `say` added, for the tools above.
+    static func withReport(_ d: ToolDeclaration) -> ToolDeclaration {
+        guard reportTools.contains(d.name), case .object(var props, let required, let desc) = d.parameters, props["say"] == nil else { return d }
+        props["say"] = reportField
+        return ToolDeclaration(name: d.name, description: d.description, parameters: .object(props, required: required, desc))
+    }
+
+    static func withoutReport(_ args: JSONValue) -> JSONValue {
+        guard case .object(var o) = args, o["say"] != nil else { return args }
+        o["say"] = nil
+        return .object(o)
+    }
+
+    /// The line to say when every call was a change (or an open) from the tools above, each worked plainly, and each
+    /// came with its line. Nil sends the results back to the brain as before: something looked up, something
+    /// unexpected ("Already there"), unconfirmed, failed or held.
+    static func report(_ calls: [ToolCall], _ results: [ToolResult], risk: (ToolCall) -> RiskClass?) -> String? {
+        guard !calls.isEmpty, calls.count == results.count else { return nil }
+        var line = ""
+        for (c, r) in zip(calls, results) {
+            guard reportTools.contains(c.name), let say = c.arguments["say"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !say.isEmpty, r.status == .ok, r.only == nil, r.images.isEmpty, plain(result: r.text) else { return nil }
+            guard let k = risk(c), !k.isBlocked else { return nil }
+            if k == .observe, c.name != "open" { return nil }
+            line = say
+        }
+        return line
+    }
+
+    /// A result that only confirms: nothing already there, nothing half done, nothing she couldn't check.
+    static func plain(result text: String) -> Bool {
+        let t = text.lowercased()
+        let different = ["already", "[unverified]", "not added", "not saved", "couldn't", "could not", "can't", "cannot", "but ",
+                         "however", "instead", "nothing changed", "no change", "several", "not found", "didn't", "did not", "failed",
+                         "ask which", "ask them", "tell them", "warning", "note:"]
+        return !different.contains { t.contains($0) }
     }
 
     /// Words that say something has been done. Deliberately narrow: offers and questions don't count.

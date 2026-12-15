@@ -101,3 +101,30 @@ private final class NoReasoningTransport: HTTPTransport, @unchecked Sendable {
     #expect(t.sent.count == 3)
     #expect(!t.sent[2].contains("reasoning_effort"))
 }
+
+/// Refuses only `reasoning_effort: none`.
+private final class NoNoneTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+    var sent: [String] { lock.withLock { bodies } }
+    func lines(_ request: URLRequest) async throws -> AsyncThrowingStream<String, Error> {
+        let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        lock.withLock { bodies.append(body) }
+        if body.contains(#""reasoning_effort":"none""#) { throw ProviderError.badRequest("unknown value none") }
+        let lines = [#"data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"#, "data: [DONE]"]
+        return AsyncThrowingStream { c in lines.forEach { c.yield($0) }; c.finish() }
+    }
+}
+
+@Test func aProviderThatRefusesNoThinkingGetsLowInstead() async throws {
+    let t = NoNoneTransport()
+    let c = OpenAICompatibleClient(providerID: "strict", baseURL: base, apiKey: "k", transport: t)
+    let r = ModelRequest(model: "refuses-none", system: "", messages: [.user("x")], tools: [], reasoning: "none")
+    #expect(try await collect(c, r).contains(.text("hi")))
+    #expect(t.sent.count == 2 && t.sent[1].contains(#""reasoning_effort":"low""#))
+    _ = try await collect(c, r)
+    #expect(t.sent.count == 3 && t.sent[2].contains(#""reasoning_effort":"low""#))
+    // A request that wants "low" for this model is not affected by "none" being refused.
+    let low = try c.makeRequest(ModelRequest(model: "refuses-none", system: "", messages: [.user("x")], tools: [], reasoning: "low"))
+    #expect(String(decoding: low.httpBody!, as: UTF8.self).contains(#""reasoning_effort":"low""#))
+}

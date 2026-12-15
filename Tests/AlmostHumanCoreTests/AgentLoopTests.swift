@@ -457,11 +457,12 @@ func claimsAreSpotted(_ said: String) {
     #expect(await r.candidates(for: .small) == [ref])
 }
 
-// 2026-12-15: the brain was left at its provider's default, full thinking, before every click. Every step now asks it to think lightly.
+// 2026-12-15: the brain was left at its provider's default, full thinking, before every click. Every step now asks it to think
+// lightly. (2026-12-16, owner's speed plan: a short plain request asks for none, so this uses a longer one.)
 @Test func everyBrainStepAsksForLightThinking() async {
     let m = ScriptedModel(steps: [[call("c1", "poke", .object([:]))], [.success(.text("Done"))]])
     let (l, _, _) = loop([ref: m], tools: [tool("poke", risk: .act) { _ in .ok("poked") }])
-    _ = await run(l)
+    _ = await run(l, "open Safari and go to the news page")
     #expect(m.requests.count == 2)
     #expect(m.requests.allSatisfy { $0.reasoning == "low" })
 }
@@ -544,3 +545,65 @@ func claimsAreSpotted(_ said: String) {
     #expect(!AgentLoop.named(.object(["title": .string("Dentist")]), in: "Dentist? no, delete the gym one"))
 }
 
+
+// Speed (owner, 2026-12-16): a plain success is reported with the line she wrote beside the call, in one trip.
+@Test func aPlainSuccessIsReportedWithoutASecondTrip() async {
+    let schema = JSONSchema.object(["action": .string(), "title": .string()])
+    let added = tool("reminders", risk: .act, schema: schema) { _ in .ok("Added \"Buy milk\" to Reminders, 5 pm.") }
+    let m = ScriptedModel(steps: [[call("c1", "reminders", .object(["action": .string("add"), "title": .string("Buy milk"),
+                                                                     "say": .string("Done, it's on your list for five.")]))]])
+    let (l, _, _) = loop([ref: m], tools: [added])
+    let events = Box<[TurnEvent]>([])
+    let out = await run(l, events: events)
+    #expect(m.requests.count == 1)
+    #expect(out.status == .completed && out.finalText == "Done, it's on your list for five.")
+    #expect(events.get().contains(.text("Done, it's on your list for five.")))
+    #expect(out.messages.map(\.role) == [.user, .assistant, .tool, .assistant])
+    // The brain is offered the field, and the tool never sees it.
+    #expect(m.requests[0].tools.first { $0.name == "reminders" }.map { if case .object(let p, _, _) = $0.parameters { p["say"] != nil } else { false } } == true)
+}
+
+@Test(arguments: ["Already there, so not added again: \"Buy milk\".", "FAILED", "UNVERIFIED", "LOOKUP", "NOSAY"])
+func anythingButAPlainSuccessGoesBackToTheBrain(_ kind: String) async {
+    let schema = JSONSchema.object(["action": .string(), "title": .string()])
+    let result: ToolResult = kind == "FAILED" ? .failed("No access to Reminders.") : kind == "UNVERIFIED" ? .unverified("Typed it.")
+        : kind.hasPrefix("Already") ? .ok(kind) : .ok("Added.")
+    let t = tool("reminders", risk: kind == "LOOKUP" ? .observe : .act, schema: schema) { _ in result }
+    var args: [String: JSONValue] = ["action": .string("add"), "title": .string("Buy milk")]
+    if kind != "NOSAY" { args["say"] = .string("Done.") }
+    let m = ScriptedModel(steps: [[call("c1", "reminders", .object(args))], [.success(.text("Second trip."))]])
+    let (l, _, _) = loop([ref: m], tools: [t])
+    let out = await run(l)
+    #expect(m.requests.count == 2)
+    #expect(out.finalText == "Second trip.")
+}
+
+@Test func workingAnAppIsAlwaysCheckedByTheBrain() {
+    #expect(!AgentLoop.reportTools.contains("operate"))
+    #expect(!AgentLoop.reportTools.contains("type_box"))
+}
+
+@Test func aToolNotOnTheListIsNeverReportedEarly() async {
+    let t = tool("run_command", risk: .act, schema: .object(["command": .string()])) { _ in .ok("ok") }
+    let m = ScriptedModel(steps: [[call("c1", "run_command", .object(["command": .string("ls"), "say": .string("Done.")]))], [.success(.text("Here's what's there."))]])
+    let (l, _, _) = loop([ref: m], tools: [t])
+    let out = await run(l)
+    #expect(m.requests.count == 2 && out.finalText == "Here's what's there.")
+    #expect(m.requests[0].tools.first?.parameters == t.declaration.parameters)
+}
+
+@Test func aShortPlainRequestIsAskedWithoutHiddenThinking() async {
+    for quick in ["open Notes", "add milk to my shopping list", "what's on my calendar today?", "play some music", "remind me to call Alex at 5"] {
+        #expect(AgentLoop.quick(quick), "\(quick)")
+    }
+    for harder in ["open Safari and go to apple.com", "explain how a bicycle works", "draw an elephant", "why is the sky blue",
+                   "write an email to Alex about the trip", "fill in the form on screen", "help me plan my week",
+                   "open Notes, then type hello", "remind me to buy milk, eggs, bread and butter when I get to the shop tomorrow"] {
+        #expect(!AgentLoop.quick(harder), "\(harder)")
+    }
+    let m = ScriptedModel(steps: [[.success(.text("Opened."))], [.success(.text("Here's how."))]])
+    let (l, _, _) = loop([ref: m], tools: [])
+    _ = await run(l, "open Notes")
+    _ = await run(l, "explain how a bicycle works")
+    #expect(m.requests.map(\.reasoning) == ["none", "low"])
+}
