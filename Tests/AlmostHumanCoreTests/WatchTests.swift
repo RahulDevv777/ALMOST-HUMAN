@@ -489,3 +489,10 @@ private func page(_ m: MemoryStore, _ words: String, kind: WatchKind = .web, url
                                  followUp: "", repeats: false, mode: .when, turn: 1, now: t0)
     #expect(w.mode == .new)
 }
+
+@Test func aWatchWaitsWhileTheOwnerTalksWithHerButNotForever() {
+    #expect(WatchTiming.hold(ownerActive: true, heldFor: 0))
+    #expect(WatchTiming.hold(ownerActive: true, heldFor: 300))
+    #expect(!WatchTiming.hold(ownerActive: true, heldFor: 600))   // ten minutes at most, then it is checked anyway
+    #expect(!WatchTiming.hold(ownerActive: false, heldFor: 0))
+}

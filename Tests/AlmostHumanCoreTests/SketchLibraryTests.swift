@@ -88,7 +88,9 @@ private func scratch() -> URL {
     let req = try #require(fake.requests.first)
     #expect(req.url == BoardPictures.endpoint)
     let body = try #require(req.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
-    #expect(Set(body.keys) == ["prompt", "steps", "seed"])   // the service refuses fields it doesn't know
+    #expect(Set(body.keys) == ["prompt", "mode", "steps", "seed"])   // the service refuses fields it doesn't know
+    #expect(body["mode"] as? String == "Image Generation")
+    #expect(BoardPictures.endpoint.absoluteString.hasSuffix("/flux.2-klein-4b"))   // FLUX.1 schnell answers 410 since 2026-12-06
     #expect((body["prompt"] as? String)?.contains("line drawing of an elephant") == true)
     try? FileManager.default.removeItem(at: folder)
 }
@@ -100,6 +102,8 @@ private func scratch() -> URL {
     #expect(await BoardPictures(transport: filtered, key: { "k" }, folder: folder).picture(of: "elephant") == .none(why: "image model: content_filtered"))
     let busy = FakeTransport(error: .rateLimited(retryAfter: nil))
     #expect(await BoardPictures(transport: busy, key: { "k" }, folder: folder).picture(of: "elephant") == .none(why: "image model: busy"))
+    let gone = FakeTransport(error: .badRequest(#"{"type":"about:blank","title":"Gone","status":410,"detail":"This endpoint has reached its end of life"}"#))
+    #expect(await BoardPictures(transport: gone, key: { "k" }, folder: folder).picture(of: "elephant") == .none(why: "image model: model retired"))
     let started = Date()
     let slow = await BoardPictures(transport: SlowTransport(), key: { "k" }, folder: folder, wait: 0.3).picture(of: "elephant")
     #expect(slow == .none(why: "image model took over 0 s"))

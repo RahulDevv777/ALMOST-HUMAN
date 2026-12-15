@@ -152,6 +152,8 @@ final class AppModel: ObservableObject {
     private var runJob: (@Sendable (String) async -> JobRunner.Report)?
     /// The same, for a watch's page check: more time, since nobody is waiting.
     private var runCheck: (@Sendable (String) async -> JobRunner.Report)?
+    /// When each watch first waited for the owner to finish talking with her.
+    private var heldSince: [Int64: Date] = [:]
     private var watch: AnyCancellable?
     private var newWords: AnyCancellable?
     /// The words of the request being answered, typed or said, and whether they asked for a drawing.
@@ -365,6 +367,7 @@ final class AppModel: ObservableObject {
                              armed: true, ends: false,
                              headline: reading.isEmpty ? headline : headline + " Here it is.", reading: reading)
         case .web:
+            if await holdForOwner(w) { return }
             guard let runCheck else { return await watchNote("waiting: no brain yet", w.id) }
             // A busy main brain is fine while a backup is free; the job runner moves on to it by itself.
             var free = false
@@ -381,6 +384,7 @@ final class AppModel: ObservableObject {
             await watchNote("checked", w.id)
             await pageAnswered(w, r.spoken)
         case .app:
+            if await holdForOwner(w) { return }
             try? await memory.checked(w.id, next: next, seenUpTo: nil)
             await checkApp(w)
         case .screen:
@@ -829,6 +833,18 @@ final class AppModel: ObservableObject {
     func boardNote(_ what: String) {
         let log = self.log
         Task { try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string(what)]))) }
+    }
+
+    /// While the owner is talking with her (she's open, or a helper is working for them), a check that needs the brain
+    /// waits a minute at a time, up to `WatchTiming.most`.
+    private func holdForOwner(_ w: Watch) async -> Bool {
+        let now = Date(), since = heldSince[w.id] ?? now
+        let active = helper != nil || coordinator.state != .hidden
+        guard WatchTiming.hold(ownerActive: active, heldFor: now.timeIntervalSince(since)) else { heldSince[w.id] = nil; return false }
+        if heldSince[w.id] == nil { await watchNote("waiting: the owner is talking with her", w.id) }
+        heldSince[w.id] = since
+        try? await memory?.checked(w.id, next: now.addingTimeInterval(60), seenUpTo: nil)
+        return true
     }
 
     private func watchNote(_ what: String, _ id: Int64) async {

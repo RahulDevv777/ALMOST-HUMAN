@@ -466,3 +466,14 @@ public enum WatchFollowUp {
                        options: .regularExpression) != nil
     }
 }
+
+/// A page or app check uses the same online brain as the owner. While they are talking with her it waits, so their
+/// request gets the brain to itself (owner, 2026-12-16: a check ran 72 s and made her slow). Never more than `most`:
+/// a watch must still be checked if she stays open for an hour.
+public enum WatchTiming {
+    public static let most: TimeInterval = 600
+
+    public static func hold(ownerActive: Bool, heldFor: TimeInterval) -> Bool {
+        ownerActive && heldFor < most
+    }
+}

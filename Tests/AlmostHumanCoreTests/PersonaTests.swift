@@ -66,3 +66,9 @@ func machineLinesBecomeHuman(_ said: String, _ spoken: String) {
     #expect(p.contains("Saying what?"))
     #expect(!p.contains("is a draft until"))
 }
+
+@Test func whenTwoThingsFitSheAsksWhichInsteadOfTryingKeys() {
+    let p = Persona.systemPrompt(PersonaSettings(), ownerName: "Alex", platform: "", voice: true)
+    #expect(p.contains("The web page, or your last note?"))
+    #expect(p.contains("Never press shortcuts one after another"))
+}

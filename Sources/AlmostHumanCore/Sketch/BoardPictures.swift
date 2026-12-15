@@ -1,14 +1,14 @@
 import Foundation
 
 /// A drawing of something the board's library has no proper picture of ("an elephant", "a kidney"), made by an image
-/// model: FLUX.1 schnell on NVIDIA, with the owner's NVIDIA key. Asked for as a plain black line drawing on white, so it
+/// model: FLUX.2 klein 4B on NVIDIA, with the owner's NVIDIA key (FLUX.1 schnell was retired on 2026-12-06). Asked for as a plain black line drawing on white, so it
 /// sits on the white board like the rest. Owner, 2026-12-15: real drawings, library first, then an image model.
 ///
 /// It never holds up a drawing: the board draws at once and the picture fades in when it comes. One try, at most
 /// `wait` seconds; anything else (no key, busy, filtered, refused) is a quiet no with a reason for the log. Each
 /// picture is kept on disk by what it shows, so the same thing is never asked for twice.
 public actor BoardPictures {
-    public static let endpoint = URL(string: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell")!
+    public static let endpoint = URL(string: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b")!
 
     public enum Outcome: Equatable, Sendable {
         case picture(Data)
@@ -63,8 +63,8 @@ public actor BoardPictures {
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Only fields the service accepts (it refuses unknown ones); 1024 × 1024 is its one size.
-        let body: [String: Any] = ["prompt": prompt(subject), "steps": 4, "seed": 0]
+        // Only fields the service accepts (it refuses unknown ones); 1024 × 1024 is its one size, 4 steps its most.
+        let body: [String: Any] = ["prompt": prompt(subject), "mode": "Image Generation", "steps": 4, "seed": 0]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let request = req
         return await withTaskGroup(of: Outcome.self) { group in
@@ -95,11 +95,18 @@ public actor BoardPictures {
         case .rateLimited: "busy"
         case .auth: "key refused"
         case .unavailable: "unavailable"
+        case .badRequest(let m) where retired(m): "model retired"
         case .badRequest: "request refused"
         case .network: "network problem"
         case .malformed: "unreadable answer"
         default: "failed"
         }
+    }
+
+    /// The service has taken the model away (410 Gone, "end of life"): plain in the log, so the next one is found at once.
+    static func retired(_ message: String) -> Bool {
+        let m = message.lowercased()
+        return m.contains("\"status\":410") || m.contains("end of life") || m.contains("no longer available")
     }
 
     /// The picture in the service's answer: `artifacts[0].base64` when `finishReason` is SUCCESS.
