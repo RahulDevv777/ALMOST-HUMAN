@@ -89,3 +89,28 @@ private final class Remembering: ModelClient, @unchecked Sendable {
     #expect(older.first == .user("ask 0"))
     #expect(older.count == 6)
 }
+
+private final class Asking: ModelClient, @unchecked Sendable {
+    let providerID = "fake"
+    private let lock = NSLock()
+    private var seen: [ModelRequest] = []
+    var requests: [ModelRequest] { lock.withLock { seen } }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        let n = lock.withLock { seen.append(request); return seen.count }
+        return AsyncThrowingStream { c in c.yield(.text(n == 1 ? "Sure. What should the reminder say?" : "Done.")); c.finish() }
+    }
+}
+
+@Test func herQuestionTravelsWithTheOwnersNextWords() async {
+    // Owner, 2026-12-15: "set a reminder", she asked what it should say, and the answer was taken as a new topic.
+    let model = Asking()
+    let loop = AgentLoop(router: Router(config: RoutingConfig(main: ModelRef("fake:m")!)), client: { _ in model },
+                         registry: ToolRegistry([]), gate: { SafetyGate(settings: SafetySettings()) }, confirmer: NoYes())
+    let brain = AgentBrain(loop: loop, system: "", actionsEnabled: true, screen: FakeScreen())
+    _ = await brain.reply(to: "set a reminder", image: nil) { _ in }
+    _ = await brain.reply(to: "Buy apples.", image: nil) { _ in }
+    _ = await brain.reply(to: "what time is it", image: nil) { _ in }
+    let second = model.requests[1].messages.last!.text, third = model.requests[2].messages.last!.text
+    #expect(second.contains("answering: you had just asked them «Sure. What should the reminder say?»") && second.hasSuffix("Buy apples."))
+    #expect(!third.contains("answering:"))
+}

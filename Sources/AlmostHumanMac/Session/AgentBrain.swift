@@ -61,7 +61,17 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         return (["skill (the owner just asked for this skill of theirs: do these steps now with your tools, checking each) \(name): \(flat)"], nil)
     }
 
-    public func forget() { lock.withLock { history.removeAll(); older.removeAll(); notes.removeAll() } }
+    public func forget() { lock.withLock { history.removeAll(); older.removeAll(); notes.removeAll(); lastQuestion = nil } }
+
+    /// Her last answer when it ended with a question: the owner's next words are the answer to it (owner, 2026-12-15:
+    /// "set a reminder", "what should it say?", "apples are white" was taken as a new topic).
+    private var lastQuestion: String?
+
+    static func question(in answer: String) -> String? {
+        let t = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasSuffix("?") else { return nil }
+        return String(t.suffix(300))
+    }
 
     /// Things that happened between the owner's messages, told to the model with the next one.
     private var notes: [String] = []
@@ -74,7 +84,9 @@ public final class AgentBrain: Brain, @unchecked Sendable {
     public func note(_ line: String) { lock.withLock { notes = (notes + [line]).suffix(4) } }
 
     public func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
+        let pending: String? = lock.withLock { defer { lastQuestion = nil }; return lastQuestion }
         if let line = await lock.withLock({ intercept })?(text) {
+            lock.withLock { lastQuestion = Self.question(in: line) }
             if !line.isEmpty { onEvent(.text(line)) }
             return TurnOutcome(messages: [], finalText: line, status: .completed)
         }
@@ -97,7 +109,8 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         await learner?.turnStarted()
         if !howTo.isEmpty { await learner?.noteKnowHow("used", turn: n) }
         let since: [String] = lock.withLock { defer { notes = [] }; return notes }
-        let state = StateBlock.render(now: Date(), timeZone: .current, frontApp: front, actionsEnabled: acts, extra: remembered + (notebook?.ruleLines() ?? []) + since)
+        let answering = pending.map { ["answering: you had just asked them «\($0)». What they say now is their answer to it, unless it is plainly a new request: act on it as that answer."] } ?? []
+        let state = StateBlock.render(now: Date(), timeZone: .current, frontApp: front, actionsEnabled: acts, extra: remembered + (notebook?.ruleLines() ?? []) + since + answering)
         let user = ChatMessage.user("\(state)\n\(text)", images: image.map { [$0] } ?? [])
         let memory = self.memory
         let gate = Overheard(onEvent)
@@ -106,11 +119,14 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         gate.finish()
         // Talk in the room that wasn't meant for her: nothing said, nothing kept, nothing learned.
         if gate.swallowed || Overheard.isMarker(out.finalText) {
+            // Not meant for her: her question still waits for its answer.
+            lock.withLock { lastQuestion = pending }
             onEvent(.notice("overheard, ignored"))
             out.finalText = ""
             return out
         }
         lock.withLock {
+            lastQuestion = Self.question(in: out.finalText)
             (older, history) = Self.tidied(older: older, recent: history + out.messages.map(Self.forHistory), max: maxHistory, keep: olderKept)
         }
         // The owner's words and the tools' names only: never results or pictures.
