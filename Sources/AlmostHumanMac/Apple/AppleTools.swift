@@ -30,7 +30,7 @@ public enum AppleTools {
                     if let e = a["end"], !(e.stringValue ?? "").isEmpty { guard let d = date(e), d > start else { return .failed("The end must be after the start. \(DateArg.hint)") }; end = d }
                     // Already on the calendar at that time: not added twice (it may be a repeat of an earlier ask).
                     if let twin = try? await calendar.events(from: start.addingTimeInterval(-60), to: start.addingTimeInterval(60))
-                        .first(where: { abs($0.start.timeIntervalSince(start)) < 60 && SameThing.same($0.title, title) }) {
+                        .first(where: { abs($0.start.timeIntervalSince(start)) < 60 && SameThing.same($0.title, title, timed: true) }) {
                         return .ok("Already on the calendar, so not added again: \"\(twin.title)\", \(show(twin.start, allDay: twin.allDay)).")
                     }
                     _ = try await calendar.addEvent(NewEvent(title: title, start: start, end: end, location: a["location"]?.stringValue,
@@ -105,7 +105,7 @@ public enum AppleTools {
                        let twin = open.first(where: { r in
                            let sameTime = (r.due == nil && due == nil) || (r.due != nil && due != nil && abs(r.due!.timeIntervalSince(due!)) < 60)
                            let sameList = list == nil || Reminders.listName(r.list).caseInsensitiveCompare(Reminders.listName(list!)) == .orderedSame
-                           return sameTime && sameList && SameThing.same(r.title, title)
+                           return sameTime && sameList && SameThing.same(r.title, title, timed: due != nil)
                        }) {
                         return .ok("Already there, so not added again: \"\(twin.title)\"" + (twin.due.map { ", \(show($0))." } ?? "."))
                     }

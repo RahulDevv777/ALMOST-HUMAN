@@ -202,3 +202,19 @@ func onlyReadingAndNoteAddingActionsRun(_ tool: String, _ action: String) async 
     #expect(model.requests[0].messages.count == 1 && model.requests[0].messages[0].text.contains("not here"))
     #expect(!report.spoken.lowercased().contains("almost human") && report.spoken.contains("sunny") && report.spoken.count <= 700)
 }
+
+// Audit 2026-12-15, finding 5: a repeating job whose next time can't be worked out is taken off and mentioned,
+// instead of coming due again at every check.
+@Test func aJobWithNoNextTimeDoesNotRunAgainAndAgain() async throws {
+    let m = try store()
+    _ = try await added(m, "every day at six check the weather today", "check the weather today")
+    try await m.breakJobTime()
+    #expect(try await m.takeDue(now: at("2026-12-03T18:01"), calendar: utc()) == nil)
+    #expect(try await m.takeDue(now: at("2026-12-03T18:02"), calendar: utc()) == nil)
+    #expect(try await m.jobs().isEmpty)
+    #expect(try await m.takeMissed() == ["check the weather today"])
+}
+
+private extension MemoryStore {
+    func breakJobTime() throws { try db.exec("UPDATE jobs SET time = 'later';") }
+}

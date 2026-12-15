@@ -95,6 +95,12 @@ extension MemoryStore {
                 try db.run("DELETE FROM jobs WHERE id = ?", [.int(job.id)])
             } else if let next = JobTime.next(time: job.time, days: job.days, after: now, calendar: calendar) {
                 try db.run("UPDATE jobs SET next = ? WHERE id = ?", [.double(next.timeIntervalSince1970), .int(job.id)])
+            } else {
+                // No following time can be worked out: left as it was, it would come due at every check (audit
+                // 2026-12-15, finding 5). It is taken off and told as missed.
+                try db.run("DELETE FROM jobs WHERE id = ?", [.int(job.id)])
+                try db.run("INSERT INTO missed(what) VALUES (?)", [.text(job.what)])
+                continue
             }
             let day = "runs \(Int(calendar.startOfDay(for: now).timeIntervalSince1970))"
             let runs = Int(try db.run("SELECT value FROM settings WHERE key = ?", [.text(day)]).first?.first ?? "") ?? 0

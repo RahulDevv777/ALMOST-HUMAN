@@ -271,24 +271,30 @@ public struct AgentLoop: Sendable {
 
     static let deleteVerbs = ["delete", "remove", "erase", "trash", "bin", "get rid of", "clear", "cancel", "forget", "throw away"]
 
-    /// Whether the owner asked, in their own words, to delete the very thing these arguments name.
+    /// Whether the owner asked, in their own words, to delete the very thing these arguments name. Only the thing
+    /// itself counts (a reminder's title, the last part of a path, a routine's name), never the list or folder it is
+    /// in, and never "forget everything"; and the name must come after the delete word, not after "in" or "from"
+    /// ("delete the old report in Documents" names the report, not Documents). Audit 2026-12-15, finding 1.
     static func named(_ args: JSONValue, in words: String) -> Bool {
         func plain(_ s: String) -> String {
             String(s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }).split(separator: " ").joined(separator: " ")
         }
+        if let action = args["action"]?.stringValue, action.contains("all") { return false }
         let said = " " + plain(words) + " "
-        guard deleteVerbs.contains(where: { said.contains(" " + $0 + " ") }) else { return false }
+        guard let verb = deleteVerbs.compactMap({ said.range(of: " " + $0 + " ") }).min(by: { $0.lowerBound < $1.lowerBound }) else { return false }
+        let after = String(said[verb.upperBound...])
         var names: [String] = []
-        func gather(_ v: JSONValue, key: String?) {
-            if let o = v.objectValue { for (k, x) in o where k != "action" { gather(x, key: k) } }
-            else if let a = v.arrayValue { a.forEach { gather($0, key: key) } }
-            else if let t = v.stringValue {
-                let file = (t as NSString).lastPathComponent
-                names += [t, file, (file as NSString).deletingPathExtension]
-            }
+        for key in ["title", "name"] { if let t = args[key]?.stringValue { names.append(t) } }
+        if let path = args["path"]?.stringValue {
+            let file = (path as NSString).lastPathComponent
+            names += [file, (file as NSString).deletingPathExtension]
         }
-        gather(args, key: nil)
-        return names.map(plain).contains { $0.count >= 3 && said.contains(" " + $0 + " ") }
+        let places: Set<String> = ["in", "from", "on", "inside", "under", "within", "at"]
+        return names.map(plain).contains { name in
+            guard name.count >= 3, let r = (" " + after).range(of: " " + name + " ") else { return false }
+            let before = (" " + after)[..<r.lowerBound].split(separator: " ").last.map(String.init) ?? ""
+            return !places.contains(before)
+        }
     }
 
     private static let doItNow = "[A note from the app, not from the owner] You just said it was done, but you did nothing: no tool ran. Do it now with your tools, then tell them in one short line. If you truly cannot, say so plainly. If it was already done earlier in this conversation or nothing needed doing, reply with nothing."

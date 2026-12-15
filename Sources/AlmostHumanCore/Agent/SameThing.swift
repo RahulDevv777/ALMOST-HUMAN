@@ -17,10 +17,13 @@ public enum SameThing {
         })
     }
 
-    public static func same(_ a: String, _ b: String) -> Bool {
+    /// `timed`: both are for the same time, so one being a shorter wording of the other is enough ("Wake me up" at 6 pm
+    /// and "I have to wake up at 6 pm"). Without a time they must be almost the same words: "buy milk and eggs" is not
+    /// the "Buy milk" already there (audit 2026-12-15, finding 2).
+    public static func same(_ a: String, _ b: String, timed: Bool) -> Bool {
         let x = words(a), y = words(b)
         guard !x.isEmpty, !y.isEmpty else { return a.lowercased() == b.lowercased() }
-        if x.isSubset(of: y) || y.isSubset(of: x) { return true }
-        return Double(x.intersection(y).count) / Double(x.union(y).count) >= 0.6
+        if timed, x.isSubset(of: y) || y.isSubset(of: x) { return true }
+        return Double(x.intersection(y).count) / Double(x.union(y).count) >= (timed ? 0.6 : 0.8)
     }
 }

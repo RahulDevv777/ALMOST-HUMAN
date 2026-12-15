@@ -16,9 +16,11 @@ func finishedRequestsGoAtOnce(_ heard: String) {
 }
 
 @Test func sameThingWordedDifferently() {
-    #expect(SameThing.same("Wake me up", "I have to wake up at 6 pm"))
-    #expect(SameThing.same("Buy milk", "milk"))
-    #expect(SameThing.same("Dentist appointment", "Dentist"))
-    #expect(!SameThing.same("Call mom", "Call dad"))
-    #expect(!SameThing.same("Pay rent", "Pay electricity bill"))
+    #expect(SameThing.same("Wake me up", "I have to wake up at 6 pm", timed: true))
+    #expect(SameThing.same("Dentist appointment", "Dentist", timed: true))
+    #expect(SameThing.same("Milk", "milk", timed: false))
+    #expect(!SameThing.same("Call mom", "Call dad", timed: true))
+    #expect(!SameThing.same("Pay rent", "Pay electricity bill", timed: true))
+    // Audit 2026-12-15, finding 2: without a time, a bigger ask is not swallowed by a smaller one already there.
+    #expect(!SameThing.same("Buy milk", "buy milk and eggs", timed: false))
 }
