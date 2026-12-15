@@ -7,6 +7,11 @@ public enum JobRunner {
     static let allowed: [String: Set<String>?] = ["web_search": nil, "read_page": nil, "briefing": nil,
         "calendar": ["list"], "reminders": ["list"], "notebook": ["add", "search", "read", "list", "pending"]]
     static let web: Set<String> = ["web_search", "read_page"]
+
+    /// A timer only has to ring: no model, no tools, so nothing can block it.
+    public static func timerLine(_ what: String) -> String? {
+        what.range(of: #"\btimer\b"#, options: [.regularExpression, .caseInsensitive]) == nil ? nil : "Your timer's up."
+    }
     static let maxSpoken = 600
 
     public struct Report: Sendable {

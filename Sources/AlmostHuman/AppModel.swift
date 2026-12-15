@@ -153,6 +153,8 @@ final class AppModel: ObservableObject {
     /// The same, for a watch's page check: more time, since nobody is waiting.
     private var runCheck: (@Sendable (String) async -> JobRunner.Report)?
     private var watch: AnyCancellable?
+    private var newWords: AnyCancellable?
+    private var boardAway: Task<Void, Never>?
     let configURL = AssistantConfig.defaultURL
 
     static var ownerName: String { NSFullUserName().split(separator: " ").first.map(String.init) ?? "" }
@@ -211,6 +213,11 @@ final class AppModel: ObservableObject {
             await connections.heard(words)
             // "Call me when it's done", said after the agent began: kept from the owner's own words.
             if PhoneTool.asksForCallAfter(words), !PhoneTool.isWatchRequest(words) { _ = await self?.agents?.callWhenDone(nil, opening: "\(Called.current) here. Your report is ready.") }
+            // Cut off before saying what the reminder is: ask, never fill it in.
+            if let ask = BrokenOff.question(words) {
+                brain.note("their last request for a reminder broke off before saying what (they said «\(words.prefix(200))»), and you asked what it should say. Their words now are the answer, unless they changed the subject.")
+                return ask
+            }
             if let line = await self?.helperReply(words) { return line }
             if let line = await self?.brainReply(words) { return line }
             if let line = await self?.focusReply(words) { return line }
@@ -219,6 +226,8 @@ final class AppModel: ObservableObject {
         }
         timed = memory.map { TimedHelperRunner(store: $0, world: timedWorld()) }
         watch = coordinator.$state.sink { [weak self] state in self?.stateChanged(state) }
+        // A new request, or something she tells on her own, takes the last drawing off the screen.
+        newWords = coordinator.$heard.sink { [weak self] words in if !words.isEmpty { self?.board.hide() } }
         stateChanged(.hidden)
         Task { await prepareModels() }
         Task { [weak self] in
@@ -243,6 +252,7 @@ final class AppModel: ObservableObject {
         if focus.active { await focusMoment() }
         // Looked at every 5 s: a result comes back as soon as she isn't busy and nobody is mid-sentence.
         if voiceReady, helper == nil, !focus.active, !unprompted, let news = agentNews.next, !(await speech.isSpeaking), coordinator.tell(news.line) {
+            board.hide()
             brain.note(news.note)
             agentNews.told(news.id)
             try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string("agent told"), "agent": .number(Double(news.id))])))
@@ -252,8 +262,8 @@ final class AppModel: ObservableObject {
 
     private func quietMoment() async {
         guard voiceReady, helper == nil else { return }
-        if let news = jobNews.first {
-            if await sayUnprompted(news) { jobNews.removeFirst() }
+        if !jobNews.isEmpty {
+            await sayJobNews()
             return
         }
         let notebook = Notebook(home: NSHomeDirectory())
@@ -263,6 +273,15 @@ final class AppModel: ObservableObject {
             return
         }
         await runDueJob()
+    }
+
+    /// Said aloud when she is put away; told like a research result when she is on screen and listening.
+    private func sayJobNews() async {
+        guard let news = jobNews.first else { return }
+        if coordinator.state == .listening { board.hide() }
+        var said = await sayUnprompted(news)
+        if !said, confirmer.question == nil, !unprompted, coordinator.state == .listening, !(await speech.isSpeaking) { said = coordinator.tell(news) }
+        if said, jobNews.first == news { jobNews.removeFirst() }
     }
 
     /// On a call there's no screen to type on; otherwise the box slides out and the orb stays up while it waits.
@@ -833,6 +852,12 @@ final class AppModel: ObservableObject {
         if let main = await router.candidates(for: .main).first, await router.isResting(main) { return }
         guard let job = try? await memory.takeDue(now: Date(), calendar: .current) else { return }
         await jobNote("started", job.id)
+        if let line = JobRunner.timerLine(job.what) {
+            await jobNote("ran", job.id)
+            if focus.active { heldJobNews.append(line) } else { jobNews.append(line) }
+            await sayJobNews()
+            return
+        }
         let report = await runJob(job.what)
         await jobNote(report.blocked ? "blocked" : report.completed ? "ran" : "failed", job.id)
         let text = report.completed && !report.spoken.isEmpty ? report.spoken : "I couldn't finish your scheduled job. \(report.spoken)"
@@ -1556,7 +1581,16 @@ final class AppModel: ObservableObject {
         Task { await helperNote("timing \(state)") }
         if state == .hidden, wasShown { closedAt = Date() }
         wasShown = state != .hidden
-        if state == .hidden { ring.hide(); cards.hide() } else { stopSample() }
+        if state == .hidden { ring.hide(); cards.hide(); board.hide() } else { stopSample() }
+        // A finished lesson doesn't stay up for good: 45 quiet seconds after she stops talking, it closes.
+        // She starts listening again every few seconds, so a countdown already running is left alone.
+        if state != .listening { boardAway?.cancel(); boardAway = nil }
+        else if boardAway == nil {
+            boardAway = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(45))
+                if !Task.isCancelled { self?.board.hide() }
+            }
+        }
         let want = (state == .hidden || state == .idle) && config.voice.wakeWord && !phoneOnCall && !teachingVoice
         if want, wake == nil, !askingSpeech {
             askingSpeech = true

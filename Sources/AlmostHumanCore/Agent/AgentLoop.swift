@@ -202,7 +202,8 @@ public struct AgentLoop: Sendable {
             failStreak = results.allSatisfy { $0.status == .failed } ? failStreak + 1 : 0
             if failStreak >= limits.maxFailStreak, !Task.isCancelled {
                 for (c, r) in zip(calls, results) { new.append(.toolResult(callID: c.id, name: c.name, result: r)) }
-                let why = Self.plain(results.last?.text ?? "")
+                // A refusal that tells the model what to do next is never read out.
+                let why = results.last?.only == nil ? Self.plain(results.last?.text ?? "") : ""
                 return stopped("I'm stuck, so I stopped trying." + (why.isEmpty ? "" : " The problem: \(why)") + Self.doneSoFar(new))
             }
             if overTime(), !Task.isCancelled {

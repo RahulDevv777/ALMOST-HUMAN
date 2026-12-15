@@ -400,3 +400,14 @@ func ordinaryTalkIsNotSentBack(_ said: String) async {
 func claimsAreSpotted(_ said: String) {
     #expect(AgentLoop.claimsDone(said))
 }
+
+// 2026-12-15: a watch refusal ("give the app's name (app)…") was read out to the owner.
+@Test func wordsMeantForTheModelAreNotReadOut() async {
+    let steps: [[Result<ModelEvent, ProviderError>]] = (1...10).map { i in [call("c\(i)", "poke", .object(["n": .number(Double(i))]))] }
+    let poke = tool("poke", risk: .act, schema: .object(["n": .number()])) { _ in
+        var r = ToolResult.failed("Not watched: give the app's name (app)."); r.only = ["poke"]; return r
+    }
+    let (l, _, _) = loop([ref: ScriptedModel(steps: steps)], tools: [poke])
+    let out = await run(l)
+    #expect(out.finalText.contains("stuck") && !out.finalText.contains("app's name"))
+}

@@ -151,7 +151,8 @@ public final class AgentBrain: Brain, @unchecked Sendable {
     static func tidied(older: [ChatMessage], recent: [ChatMessage], max: Int, keep: Int) -> (older: [ChatMessage], recent: [ChatMessage]) {
         let whole = trimmed(recent, max: max)
         let all = older + slimmed(Array(recent.dropLast(whole.count)))
-        return (Array(all.suffix(keep * 2)), whole)
+        // The very first request is always kept, so "what did I ask first" isn't answered with a later one.
+        return (all.count > keep * 2 ? Array(all.prefix(2) + all.suffix(keep * 2 - 2)) : all, whole)
     }
 
     /// Each request as two messages: the owner's words and her answer. No state block, tool calls, results or

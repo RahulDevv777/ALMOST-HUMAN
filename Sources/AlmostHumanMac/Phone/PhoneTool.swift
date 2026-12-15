@@ -63,6 +63,21 @@ public enum PhoneTool {
         return String(cut).trimmingCharacters(in: .whitespaces) + "."
     }
 
+    /// Stands in for `call_me` until the phone line is set up.
+    public static func notSetUp() -> ToolSpec {
+        let why = "Phone calls aren't set up yet. You can set them up in Settings, under Phone."
+        return ToolSpec(
+            declaration: ToolDeclaration(
+                name: "call_me",
+                description: "Calling the owner's phone is NOT set up. Asked to call them or their phone: don't open apps or try any other way; tell them: \(why)",
+                parameters: .object([:])),
+            classify: { _ in .observe },
+            run: { _, _ in
+                var r = ToolResult.failed(why); r.only = []   // nothing else is tried
+                return r
+            })
+    }
+
     /// `place` asks for a call that opens with the given line; false when it can't be placed now.
     /// `later` keeps a call for some minutes from now; false when it can't be kept.
     /// `afterAgent` keeps a call for when a background agent ends (its number, or the newest one going); the number it was kept for, or nil.

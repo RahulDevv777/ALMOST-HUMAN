@@ -138,9 +138,9 @@ final class PhoneModel: ObservableObject {
         return await b.callOwner(opening: opening, reading: reading, ask: ask, defaultAnswer: defaultAnswer, every: every, done: done)
     }
 
-    /// The "call me" tool, only while the line is switched on and ready.
+    /// The "call me" tool. While the line isn't set up it only says so, so she doesn't try other ways.
     func callTool() -> ToolSpec? {
-        guard settings.value.isReady else { return nil }
+        guard settings.value.isReady else { return PhoneTool.notSetUp() }
         let place: @Sendable (String) async -> Bool = { [weak self] line in
             guard let b = await self?.bridge else { return false }
             return await b.callOwner(opening: line)

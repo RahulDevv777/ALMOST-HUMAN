@@ -35,10 +35,11 @@ private func feed(_ requests: [[ChatMessage]]) -> (older: [ChatMessage], recent:
     #expect(all.older.map(\.text) == ["first", "one", "enormous", "all sorted"])
 }
 
-@Test func onlyTheNewestThirtyOlderExchangesAreKeptAndNoneIsCutTwice() {
+// Changed 2026-12-15: the first exchange is now kept, with the newest twenty-nine.
+@Test func onlyTheFirstAndNewestOlderExchangesAreKeptAndNoneIsCutTwice() {
     let all = feed((1...100).map { request("ask \($0)", answer: "reply \($0)") })
     #expect(all.older.count == 60 && all.recent.count == 40)
-    #expect(all.older.first?.text == "ask 51" && all.older.last?.text == "reply 80")
+    #expect(all.older.first?.text == "ask 1" && all.older[2].text == "ask 52" && all.older.last?.text == "reply 80")
 }
 
 @Test func longWordsAreCutAndAnUnansweredRequestSaysSo() {
@@ -80,4 +81,11 @@ private final class Remembering: ModelClient, @unchecked Sendable {
     brain.forget()
     _ = await brain.reply(to: "fresh", image: nil) { _ in }
     #expect(model.requests.last!.messages.count == 1)
+}
+
+@Test func theFirstThingAskedIsNeverDropped() {
+    var older: [ChatMessage] = [], recent: [ChatMessage] = []
+    for i in 0..<60 { (older, recent) = AgentBrain.tidied(older: older, recent: recent + [.user("ask \(i)"), .assistant("ok")], max: 4, keep: 3) }
+    #expect(older.first == .user("ask 0"))
+    #expect(older.count == 6)
 }
