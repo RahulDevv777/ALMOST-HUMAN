@@ -280,3 +280,24 @@ private func chunk(_ level: Float) -> [Float] { [Float](repeating: level, count:
     }
     #expect(TurnCoordinator.withoutSoundNotes("Hello *music* how are you") == "Hello how are you")
 }
+
+/// Says yes the first time (the owner's request) and no after (another voice talking over her).
+private final class FirstVoiceOnly: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    func check() -> Bool { lock.withLock { calls += 1; return calls == 1 } }
+}
+
+// Owner's OK, 2026-12-16: someone else talking over her (a television, another person) neither cuts her off nor
+// starts a request. The owner's own voice still does (talkingOverHerStopsTheRestAndIsAnswered).
+@MainActor @Test func anotherVoiceTalkingOverHerIsNotTakenAsARequest() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: long)
+    let (c, mic, out) = make(ear: ear, transcripts: ["tell me", "compare it with the second one"], brain: brain, clip: .milliseconds(400))
+    let voice = FirstVoiceOnly()
+    c.voiceGate = { _ in voice.check() }
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(brain.asked == ["tell me"])
+    #expect(out.resumed >= 1)
+    c.dismiss()
+}

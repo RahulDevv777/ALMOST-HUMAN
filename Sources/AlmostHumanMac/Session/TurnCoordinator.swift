@@ -529,9 +529,17 @@ public final class TurnCoordinator: ObservableObject {
                     giveUp = Task { try? await Task.sleep(for: .seconds(35)); if !Task.isCancelled { cont.finish() } }
                 } else if event == .utteranceEnded {
                     giveUp?.cancel()
+                    // Whose voice it is, checked while the words are written down (owner's OK, 2026-12-16): a television
+                    // or someone else in the room no longer cuts her off or starts a request.
+                    let gate = voiceGate, heard = samples
+                    async let mine: Bool = gate?(heard) ?? true
                     let text = (try? await transcriber.transcribe(samples)) ?? ""
                     guard id == earID, !Task.isCancelled else { break }
                     result = Interruption.read(text, saying: await speech.saying)
+                    if result != .carryOn, !(await mine) {
+                        result = .carryOn
+                        NSLog("[almost-human] heard while talking: another voice, carrying on")
+                    }
                     NSLog("[almost-human] heard while talking: %d chars, %@", text.count, result == .carryOn ? "carrying on" : "stopping")
                     if result != .carryOn { break }
                     await speech.resume()

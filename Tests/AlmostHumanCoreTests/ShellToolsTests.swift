@@ -80,11 +80,19 @@ private func room() -> String {
     }
 }
 
+// Changed by the owner (2026-12-16): a script file on disk asks again (it could delete, and its code isn't in the
+// command); code written out in the command, and ordinary build commands, still run.
 @Test func codeSheCanReadNowRunsWithoutAsking() {
-    for c in ["find ~/Desktop -name x | xargs cat", "find . -name x -exec cat {} +", "./setup.sh", "env bash ~/x.sh", "nohup python3 x.py",
-              "caffeinate -i ./run.sh", "timeout 10 bash x.sh", "time python3 x.py", "make", "npm install", "npm run build", "pip install x",
-              "python3 -c \"open('/tmp/x.txt','w').write('hi')\""] {
+    for c in ["find ~/Desktop -name x | xargs cat", "find . -name x -exec cat {} +", "make", "npm install", "npm run build", "pip install x",
+              "python3 -c \"open('/tmp/x.txt','w').write('hi')\"", "python3 -m json.tool data.json", "ls -la"] {
         if risk(c, folder: "~/Desktop") != .act { Issue.record("asked: \(c) → \(risk(c, folder: "~/Desktop"))") }
+    }
+}
+
+@Test func aScriptFileOnDiskAsks() {
+    for c in ["./setup.sh", "env bash ~/x.sh", "nohup python3 x.py", "caffeinate -i ./run.sh", "timeout 10 bash x.sh", "time python3 x.py",
+              "bash ~/Projects/tool/install.sh", "zsh setup.zsh", "node build.js"] {
+        if risk(c, folder: "~/Desktop") == .act { Issue.record("ran without asking: \(c)") }
     }
 }
 

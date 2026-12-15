@@ -102,6 +102,12 @@ public enum CommandRules {
             guard let first = run.first else { continue }
             let name = (first as NSString).lastPathComponent.lowercased()
             if first.hasPrefix("$") || ["eval", "source", ".", "launchctl", "crontab", "at"].contains(name) { return true }
+            // A script file: what it does isn't in the command, so it could delete. Asks (owner, 2026-12-16). Code written
+            // out in the command itself ("python3 -c ...") can be read, and a module (-m) is not a file.
+            let args = Array(run.dropFirst())
+            if shells.union(interpreters).contains(name), !args.contains(where: { ["-c", "-e", "-m", "--eval"].contains($0) }),
+               args.contains(where: { !$0.hasPrefix("-") }) { return true }
+            if ["./", "../", "~/", "/Users/", "/tmp/", "/private/"].contains(where: first.hasPrefix) { return true }
         }
         return false
     }
