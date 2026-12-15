@@ -23,10 +23,11 @@ public actor Router {
     public func candidates(for slot: Slot) -> [ModelRef] {
         let order: [ModelRef?]
         switch slot {
-        // Local mode: only the local brain, never online (owner, 2026-12-11). Otherwise the local brain is the last backup,
-        // so a busy cloud service never leaves her silent.
-        case .main: order = config.localMode && config.local != nil ? [config.local] : [config.main] + config.fallbacks + [config.local]
-        case .small: order = config.localMode && config.local != nil ? [config.local] : [config.small, config.main] + config.fallbacks + [config.local]
+        // Local mode: only the local brain, never online (owner, 2026-12-11). Otherwise only the online brains: the local
+        // one is no longer the automatic last backup, because it is too weak for her work (owner, 2026-12-15). She uses it
+        // only while the owner has switched to it.
+        case .main: order = config.localMode && config.local != nil ? [config.local] : [config.main] + config.fallbacks
+        case .small: order = config.localMode && config.local != nil ? [config.local] : [config.small, config.main] + config.fallbacks
         }
         var seen = Set<ModelRef>(), list: [ModelRef] = []
         for case let r? in order where seen.insert(r).inserted { list.append(r) }

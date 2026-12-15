@@ -35,6 +35,10 @@ public struct LoopLimits: Sendable {
     /// How long a model may stay silent before Almost Human gives up on it and tries the backup.
     /// Once it has started answering it gets three times this in all.
     public var stepTimeout: Duration = .seconds(20)
+    /// A model that has said nothing at all after this long is passed over at once, but only when another model is
+    /// waiting to take over. The last one left gets the full `stepTimeout`. Healthy models start within about 2 s;
+    /// the free cloud ones sometimes sit silent for 20 s when busy (2026-12-15).
+    public var firstWordTimeout: Duration = .seconds(8)
     /// The longest one request may take before Almost Human stops and tells the owner where she got to.
     public var turnBudget: Duration = .seconds(90)
     /// Steps in a row where everything failed before Almost Human stops and says what's in the way.
@@ -100,6 +104,8 @@ public struct AgentLoop: Sendable {
                 let got = StepSoFar()
                 let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
+                let hasBackup = candidates.dropFirst(i + 1).contains { client($0) != nil }
+                let early: Duration? = hasBackup ? min(limits.firstWordTimeout, limit) : nil
                 do {
                     // A model that goes quiet must not keep Almost Human "thinking" forever.
                     let finished = try await withThrowingTaskGroup(of: Bool.self) { g in
@@ -120,7 +126,8 @@ public struct AgentLoop: Sendable {
                             // overall cap so a model that dribbles forever still ends.
                             let started = ContinuousClock.now
                             while true {
-                                try await Task.sleep(for: limit / 4)
+                                try await Task.sleep(for: min(limit / 4, .milliseconds(500)))
+                                if let early, got.firstSignal == nil, ContinuousClock.now - started > early { return false }
                                 if ContinuousClock.now - got.lastActivity > limit { return false }
                                 if ContinuousClock.now - started > max(limit * 6, .seconds(120)) { return false }
                             }

@@ -16,14 +16,14 @@ final class Clock: @unchecked Sendable {
     let clock = Clock()
     let g = ModelRef("gemini:g")!, n = ModelRef("nvidia:n")!, l = ModelRef("ollama:l")!
     let r = Router(config: RoutingConfig(main: g, fallbacks: [n], local: l), now: { clock.now })
-    // The local brain is the last backup while online.
-    #expect(await r.candidates(for: .main) == [g, n, l])
+    // Online, the local brain is NOT a backup any more (owner, 2026-12-15: it is too weak for her work).
+    #expect(await r.candidates(for: .main) == [g, n])
     await r.coolDown(g, seconds: 30)
-    #expect(await r.candidates(for: .main) == [n, l, g])
+    #expect(await r.candidates(for: .main) == [n, g])
     clock.now = Date(timeIntervalSince1970: 31)
-    #expect(await r.candidates(for: .main) == [g, n, l])
+    #expect(await r.candidates(for: .main) == [g, n])
     // Online, the small background job stays in the cloud: loading the local model on an 8 GB Mac froze it (2026-12-13).
-    #expect(await r.candidates(for: .small) == [g, n, l])
+    #expect(await r.candidates(for: .small) == [g, n])
     // Local mode: only the local brain, never online.
     await r.update(RoutingConfig(main: g, fallbacks: [n], local: l, localMode: true))
     #expect(await r.candidates(for: .main) == [l])

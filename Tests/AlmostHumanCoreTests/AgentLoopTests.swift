@@ -423,3 +423,36 @@ func claimsAreSpotted(_ said: String) {
     let notes = try await log.recent(limit: 20).map { "\($0.data)" }
     #expect(notes.contains { $0.contains("brain step") && $0.contains("first_seconds") && $0.contains("total_seconds") })
 }
+
+
+// 2026-12-15: a brain that says nothing for 8 s was waited on for 20 s, then the next one another 20 s. Now it is passed over at
+// once, but only when another online brain waits; the last one keeps the full time.
+@Test func silentBrainIsPassedOverQuicklyWhenAnotherWaits() async {
+    let backup = ModelRef("fake:b")!
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(20); limits.firstWordTimeout = .milliseconds(300)
+    let good = ScriptedModel(steps: [[.success(.text("Here you go"))]])
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref, fallbacks: [backup])),
+                      client: { $0 == backup ? good as ModelClient : SilentModel() }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let started = Date()
+    let out = await run(l)
+    #expect(out.status == .completed && out.finalText == "Here you go")
+    #expect(Date().timeIntervalSince(started) < 3)
+}
+
+@Test func theLastBrainKeepsTheFullWaitBeforeItIsGivenUpOn() async {
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(1); limits.firstWordTimeout = .milliseconds(100)
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref)), client: { _ in SilentModel() }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let started = Date()
+    let out = await run(l)
+    if case .failed = out.status {} else { Issue.record("expected failed, got \(out.status)") }
+    #expect(Date().timeIntervalSince(started) >= 0.9)
+}
+
+@Test func theLocalBrainIsNeverTheAutomaticBackup() async {
+    let local = ModelRef("ollama:weak")!
+    let r = Router(config: RoutingConfig(main: ref, local: local))
+    #expect(await r.candidates(for: .main) == [ref])
+    #expect(await r.candidates(for: .small) == [ref])
+}
