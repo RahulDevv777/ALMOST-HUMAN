@@ -81,6 +81,7 @@ public struct AgentLoop: Sendable {
         var claimed: String?   // what she said was done, when nothing had been
         var extra: [Int] = []
         let asked = Flag()
+        let ownerWords = Self.ownerWords(user.text)
         var held: Set<String>?
         var failStreak = 0
         // Changes that already worked this turn, and the step a backup brain took over: a backup must not redo what
@@ -224,7 +225,7 @@ public struct AgentLoop: Sendable {
                 return (n, ToolResult.ok("Already done earlier in this request, so not done again: \(d.text.prefix(200))"))
             })
             let toRun = calls.enumerated().filter { redo[$0.offset] == nil }.map(\.element)
-            let (ran, declined, answering) = await runCalls(toRun, turn: turn, sendsAsk: sendsAsk, asked: asked, held: held, onEvent: onEvent)
+            let (ran, declined, answering) = await runCalls(toRun, turn: turn, sendsAsk: sendsAsk, asked: asked, held: held, ownerWords: ownerWords, onEvent: onEvent)
             var ranIter = ran.makeIterator()
             let results = calls.indices.map { redo[$0] ?? ranIter.next()! }
             for (c, r) in zip(calls, results) where r.status == .ok && !r.text.hasPrefix("Already done earlier") {
@@ -262,6 +263,34 @@ public struct AgentLoop: Sendable {
         return claims.contains { t.range(of: $0, options: .regularExpression) != nil }
     }
 
+    /// The owner's own words in a turn's message, without the state block the app puts in front.
+    static func ownerWords(_ message: String) -> String {
+        guard message.hasPrefix("<state>"), let end = message.range(of: "</state>", options: .backwards) else { return message }
+        return String(message[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static let deleteVerbs = ["delete", "remove", "erase", "trash", "bin", "get rid of", "clear", "cancel", "forget", "throw away"]
+
+    /// Whether the owner asked, in their own words, to delete the very thing these arguments name.
+    static func named(_ args: JSONValue, in words: String) -> Bool {
+        func plain(_ s: String) -> String {
+            String(s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }).split(separator: " ").joined(separator: " ")
+        }
+        let said = " " + plain(words) + " "
+        guard deleteVerbs.contains(where: { said.contains(" " + $0 + " ") }) else { return false }
+        var names: [String] = []
+        func gather(_ v: JSONValue, key: String?) {
+            if let o = v.objectValue { for (k, x) in o where k != "action" { gather(x, key: k) } }
+            else if let a = v.arrayValue { a.forEach { gather($0, key: key) } }
+            else if let t = v.stringValue {
+                let file = (t as NSString).lastPathComponent
+                names += [t, file, (file as NSString).deletingPathExtension]
+            }
+        }
+        gather(args, key: nil)
+        return names.map(plain).contains { $0.count >= 3 && said.contains(" " + $0 + " ") }
+    }
+
     private static let doItNow = "[A note from the app, not from the owner] You just said it was done, but you did nothing: no tool ran. Do it now with your tools, then tell them in one short line. If you truly cannot, say so plainly. If it was already done earlier in this conversation or nothing needed doing, reply with nothing."
 
     // MARK: running calls
@@ -285,7 +314,7 @@ public struct AgentLoop: Sendable {
     /// Runs a step's calls. Neighbouring read-only calls run together; anything that changes things runs
     /// alone, in the order the model gave. Results come back in call order.
     private func runCalls(_ calls: [ToolCall], turn: Int, sendsAsk: @escaping @Sendable () async -> Bool, asked: Flag, held: Set<String>?,
-                          onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> ([ToolResult], declined: Bool, answering: Duration) {
+                          ownerWords: String = "", onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> ([ToolResult], declined: Bool, answering: Duration) {
         let prepared = calls.map(prepare)
         var results = [ToolResult?](repeating: nil, count: calls.count)
         var declined = false
@@ -339,6 +368,11 @@ public struct AgentLoop: Sendable {
                     break
                 }
                 var verdict = gate().verdict(for: risk)
+                // Owner, 2026-12-15: "delete the dentist reminder" is already the yes, when what is deleted is what they named.
+                if case .ask = verdict, case .outward(.delete, _) = risk, Self.named(args, in: ownerWords) {
+                    try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("delete named by the owner, not asked")])))
+                    verdict = .allow
+                }
                 // During a shortcut a send asks first, whatever is switched off in Settings.
                 if case .allow = verdict, let question = spec.sends(args), await sendsAsk() { verdict = .ask(question) }
                 // Never ask for a yes that would then be refused (BUG-34).

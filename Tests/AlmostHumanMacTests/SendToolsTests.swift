@@ -16,11 +16,13 @@ private func send(_ people: [ContactInfo], _ spy: ScriptSpy) -> ToolSpec {
     #expect(risk == .outward(.sendMail, summary: "Here's the email for priya@example.com, subject \"Late\":\n\"Ten minutes late\"\nShall I send it?"))
 }
 
-@Test func imessageRunsWithoutAsking() async throws {
+// Owner, 2026-12-15 (changed from "runs without asking"): a message to a person asks first, saying who and what.
+@Test func imessageAsksFirst() async throws {
     let spy = ScriptSpy(reply: "sent")
     let t = send([priya], spy)
     let a: JSONValue = .object(["to": .string("Priya"), "channel": .string("imessage"), "text": .string("I'll be ten minutes late")])
-    #expect(t.classify(a) == .act)
+    guard case .outward(.sendMessage, let q) = t.classify(a) else { Issue.record("should ask"); return }
+    #expect(q.contains("Priya") && q.contains("ten minutes late") && q.contains("iMessage"))
     let r = try await t.run(a, ctx)
     #expect(r.status == .ok && r.text.contains("Priya Shah"))
     #expect(spy.seen.count == 1 && spy.seen[0].args == ["+919876543210", "I'll be ten minutes late", "iMessage"])
@@ -140,7 +142,7 @@ private func win(_ title: String, _ fields: [(String, String)]) -> FakeNode {
     let opened = Box<[URL]>([])
     let t = sendWith([priya], driver: driver, opened: opened)
     let a: JSONValue = .object(["to": .string("Priya"), "channel": .string("whatsapp"), "text": .string(msg)])
-    #expect(t.classify(a) == .act)
+    if case .outward(.sendMessage, _) = t.classify(a) {} else { Issue.record("a message should ask first") }
     let r = try await t.run(a, ToolContext(turn: 1, callID: "c"))
     let u = try #require(opened.get().first)
     let q = URLComponents(url: u, resolvingAgainstBaseURL: false)!.queryItems!
@@ -170,7 +172,7 @@ private func win(_ title: String, _ fields: [(String, String)]) -> FakeNode {
                              win("design-team (Channel) - Acme - Slack", [("AXTextArea", "")])])
     let t = sendWith([], driver: driver, opened: Box<[URL]>([]))
     let a: JSONValue = .object(["to": .string("design-team"), "channel": .string("slack"), "text": .string("Build is ready\nShip it")])
-    #expect(t.classify(a) == .act)
+    if case .outward(.sendMessage, _) = t.classify(a) {} else { Issue.record("a message should ask first") }
     let r = try await t.run(a, ToolContext(turn: 1, callID: "c"))
     #expect(driver.keys == ["escape", "cmd+k", "return", "shift+return", "return"])
     #expect(driver.typed == ["design-team", "Build is ready", "Ship it"])
@@ -203,7 +205,7 @@ private func win(_ title: String, _ fields: [(String, String)]) -> FakeNode {
 @Test func aMessageCanSayWhatItWouldSend() {
     let t = send([priya], ScriptSpy())
     let a: JSONValue = .object(["to": .string("Priya"), "channel": .string("whatsapp"), "text": .string("Running late")])
-    #expect(t.classify(a) == .act)
+    if case .outward(.sendMessage, _) = t.classify(a) {} else { Issue.record("a message should ask first") }
     #expect(t.sends(a) == "Send \"Running late\" to Priya by whatsapp right now?")
     #expect(t.sends(.object(["to": .string("Priya"), "channel": .string("pigeon"), "text": .string("x")])) == nil)
 }

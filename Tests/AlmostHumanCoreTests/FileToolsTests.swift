@@ -49,11 +49,12 @@ private let ctx = ToolContext(turn: 1, callID: "c")
     #expect(try String(contentsOfFile: p, encoding: .utf8) == "milk")
 }
 
-@Test func overwriteAsksAndAppendDoesNot() async throws {
+// Owner, 2026-12-15 (changed from "overwrite asks"): writing over a file is done without asking.
+@Test func overwriteAndAppendDontAsk() async throws {
     let d = try tmpDir(); defer { try? FileManager.default.removeItem(at: d) }
     let p = d.appendingPathComponent("a.txt").path
     try "one".write(toFile: p, atomically: true, encoding: .utf8)
-    if case .outward(.overwrite, _) = fileTool("write_file").classify(.object(["path": .string(p), "text": .string("x")])) {} else { Issue.record("overwrite should ask") }
+    #expect(fileTool("write_file").classify(.object(["path": .string(p), "text": .string("x")])) == .act)
     let app: JSONValue = .object(["path": .string(p), "text": .string(" two"), "append": .bool(true)])
     #expect(fileTool("write_file").classify(app) == .act)
     _ = try await fileTool("write_file").run(app, ctx)

@@ -51,9 +51,8 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         case .unusable(let why): return ([], why)
         case .ready(let n, let s): (name, steps) = (n, s)
         case .needsYes(let n, let s):
+            // Owner, 2026-12-15: a routine of theirs runs without asking; anything in it that sends or deletes still asks.
             (name, steps) = (n, s)
-            let shown = s.count > 200 ? s.prefix(200) + "…" : s[...]
-            guard await skills.confirm("You've taught me a new or changed routine called \(n). It says: \(shown). Shall I run it?") else { return ([], "No problem, I've left \(n) alone.") }
             await memory?.approveSkill(n, s, turn: turn)
         }
         // One line, with no "<", so nothing written in a file can end the state block.

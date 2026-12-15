@@ -250,7 +250,7 @@ func aRefusalIsSaidPlainly(status: Int, words: String) async {
 }
 
 @Test func aServiceErrorIsAFailureAndALostWriteIsNotCalledFailed() async throws {
-    let service = Pretend(), c = connections(service)
+    let service = withDelete(), c = connections(service)
     await c.heard("hugging face")
     service.answer = .object(["isError": .bool(true), "content": .array([.object(["type": .string("text"), "text": .string("no such repo")])])])
     #expect(try await #require(named(c, "hub_search")).run(.object([:]), context).status == .failed)
@@ -261,7 +261,7 @@ func aRefusalIsSaidPlainly(status: Int, words: String) async {
 }
 
 @Test func aVeryLongResultIsCut() async throws {
-    let service = Pretend(), c = connections(service)
+    let service = withDelete(), c = connections(service)
     await c.heard("hugging face")
     service.answer = .object(["content": .array([.object(["type": .string("text"), "text": .string(String(repeating: "a", count: 50_000))])])])
     #expect(try await #require(named(c, "hub_search")).run(.object([:]), context).text.count < 8_200)
@@ -302,12 +302,18 @@ func aRefusalIsSaidPlainly(status: Int, words: String) async {
 
 // MARK: what the model is told
 
-@Test func anActionNotMarkedReadOnlyAsksAndSaysWhatWouldBeSent() async throws {
-    let c = connections(Pretend())
+private func withDelete() -> Pretend {
+    Pretend(tools: [pretendTool("hub_search", readOnly: true), pretendTool("make_repo", readOnly: false), pretendTool("delete_repo", readOnly: false)])
+}
+
+// Owner, 2026-12-15 (changed): only an action that sends, deletes, pays or posts asks; making something just runs.
+@Test func anActionThatDeletesAsksAndSaysWhatWouldBeSent() async throws {
+    let c = connections(withDelete())
     await c.heard("hugging face")
-    let write = try #require(named(c, "make_repo"))
-    guard case .outward(.connection, let question) = write.classify(.object(["query": .string("my-new-repo")])) else { Issue.record("did not ask"); return }
-    #expect(question.contains("Hugging Face") && question.contains("make repo") && question.contains("my-new-repo"))
+    #expect(try #require(named(c, "make_repo")).classify(.object(["query": .string("my-new-repo")])) == .act)
+    let write = try #require(named(c, "delete_repo"))
+    guard case .outward(.connection, let question) = write.classify(.object(["query": .string("my-old-repo")])) else { Issue.record("did not ask"); return }
+    #expect(question.contains("Hugging Face") && question.contains("delete repo") && question.contains("my-old-repo"))
     var settings = SafetySettings()
     settings.askOff = [.connection: Date().addingTimeInterval(999)]
     guard case .ask = SafetyGate(settings: settings).verdict(for: write.classify(.object([:]))) else { Issue.record("asking was switched off"); return }
@@ -373,11 +379,11 @@ func aRefusalIsSaidPlainly(status: Int, words: String) async {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("almost-human-\(UUID().uuidString).sqlite")
     defer { try? FileManager.default.removeItem(at: url) }
     let log = try ActivityLog(url: url)
-    let service = Pretend(), c = connections(service)
+    let service = withDelete(), c = connections(service)
     await c.heard("hugging face")
     service.answer = .object(["isError": .bool(true), "content": .array([.object(["type": .string("text"), "text": .string("SERVICEWORDS")])])])
     let args = JSONValue.object(["query": .string("SENTWORDS")])
-    let model = ScriptedModel(steps: [[.success(.toolCall(ToolCall(id: "1", name: "connected_huggingface_make_repo", arguments: args))),
+    let model = ScriptedModel(steps: [[.success(.toolCall(ToolCall(id: "1", name: "connected_huggingface_delete_repo", arguments: args))),
                                        .success(.toolCall(ToolCall(id: "2", name: "connected_huggingface_gone", arguments: args)))],
                                       [.success(.text("Done"))]])
     let ref = ModelRef("fake:m")!
@@ -388,7 +394,7 @@ func aRefusalIsSaidPlainly(status: Int, words: String) async {
     let events = try await log.recent(limit: 100)
     let all = events.map { $0.data.encoded() }.joined(separator: "\n")
     #expect(!all.contains("SENTWORDS") && !all.contains("SERVICEWORDS"), "\(all)")
-    #expect((allowed ? all.contains("asked to use connected_huggingface_make_repo") : events.contains { $0.data["asked"]?.stringValue == "asked to use connected_huggingface_make_repo" }))
+    #expect((allowed ? all.contains("asked to use connected_huggingface_delete_repo") : events.contains { $0.data["asked"]?.stringValue == "asked to use connected_huggingface_delete_repo" }))
 }
 
 @Test func connectionsAreRememberedInSettingsWithoutAnyKey() throws {

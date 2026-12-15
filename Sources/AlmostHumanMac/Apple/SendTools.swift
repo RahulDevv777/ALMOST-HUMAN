@@ -33,7 +33,18 @@ public enum SendTools {
     end run
     """
 
-    enum Channel: String { case imessage, sms, mail, whatsapp, slack }
+    enum Channel: String {
+        case imessage, sms, mail, whatsapp, slack
+        var spoken: String {
+            switch self {
+            case .imessage: "iMessage"
+            case .sms: "text message"
+            case .mail: "email"
+            case .whatsapp: "WhatsApp"
+            case .slack: "Slack"
+            }
+        }
+    }
 
     static let callingCodes = ["IN": "91", "US": "1", "CA": "1", "GB": "44", "AE": "971", "AU": "61", "SG": "65", "DE": "49",
                                "FR": "33", "SA": "966", "QA": "974", "MY": "60", "NZ": "64", "IE": "353", "ZA": "27", "NG": "234", "PK": "92"]
@@ -84,7 +95,7 @@ public enum SendTools {
         var send = ToolSpec(
             declaration: ToolDeclaration(
                 name: "send_message",
-                description: "Send a message for the owner, straight away. channel: imessage (default) or sms through Messages; whatsapp (to one person: a name from Contacts or a phone number; it opens only that person's own chat, never a group — if it can't, tell the owner and don't try WhatsApp by hand); slack (to a person's or channel's name, through the Slack app); mail through Apple Mail (with subject; shown to the owner to approve first). to: a name from Contacts, a phone number (local numbers are fine) or an email address. Always use this for messages instead of clicking through the apps. A message to go at a later time is scheduled_message, not this.",
+                description: "Send a message for the owner (they are asked first, with who and what). channel: imessage (default) or sms through Messages; whatsapp (to one person: a name from Contacts or a phone number; it opens only that person's own chat, never a group — if it can't, tell the owner and don't try WhatsApp by hand); slack (to a person's or channel's name, through the Slack app); mail through Apple Mail (with subject; shown to the owner to approve first). to: a name from Contacts, a phone number (local numbers are fine) or an email address. Always use this for messages instead of clicking through the apps. A message to go at a later time is scheduled_message, not this.",
                 parameters: .object([
                     "to": .string("Name, phone number or email address"), "text": .string("The exact message"),
                     "channel": .string("imessage, sms, whatsapp, slack or mail", oneOf: ["imessage", "sms", "whatsapp", "slack", "mail"]), "subject": .string("mail: the subject"),
@@ -92,8 +103,13 @@ public enum SendTools {
             timeout: .seconds(60),
             classify: { a in
                 guard let channel = channel(a) else { return .act }  // sends nothing; run says why
+                // A message to a person asks first, with who and what (owner, 2026-12-15).
+                if channel != .mail {
+                    let to = shown(a["to"]?.stringValue ?? "?"), text = shown(a["text"]?.stringValue ?? "")
+                    return .outward(.sendMessage, summary: "Shall I send this to \(to) on \(channel.spoken): \"\(text)\"?")
+                }
                 // An email is approved with its exact address, so a name is looked up first (and sends nothing).
-                guard channel == .mail, a["to"]?.stringValue?.contains("@") == true else { return .act }
+                guard a["to"]?.stringValue?.contains("@") == true else { return .act }
                 let subject = a["subject"]?.stringValue ?? ""
                 return .outward(.sendMail, summary: "Here's the email for \(shown(a["to"]?.stringValue ?? "?"))" + (subject.isEmpty ? "" : ", subject \"\(shown(subject))\"")
                                  + ":\n\"\(shown(a["text"]?.stringValue ?? ""))\"\nShall I send it?")

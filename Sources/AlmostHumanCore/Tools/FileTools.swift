@@ -74,7 +74,8 @@ public enum FileTools {
                 }
                 switch PathRules.check(path, mode: .write(exists: exists && a["append"]?.boolValue != true), home: home, readOnly: readOnly).verdict {
                 case .block(let r): return .blocked(r)
-                case .ask(let q): return .outward(.overwrite, summary: q)
+                // Writing over a file is done without asking (owner, 2026-12-15: only sending and deleting ask).
+                case .ask: return .act
                 case .allow: return .act
                 }
             },

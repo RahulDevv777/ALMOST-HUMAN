@@ -38,20 +38,16 @@ private func setup() throws -> (AgentBrain, Seen, Answers, SkillFolder) {
     return (brain, model, answers, folder)
 }
 
-@Test func aChangedSkillRunsOnlyAfterAYesAndThenWithoutAsking() async throws {
+// Owner, 2026-12-15 (changed from "runs only after a yes"): a routine of theirs runs without asking.
+@Test func aChangedSkillRunsWithoutAsking() async throws {
     let (brain, model, answers, _) = try setup()
-    let no = await brain.reply(to: "do evening review", image: nil) { _ in }
-    #expect(answers.asked.count == 1 && answers.asked[0].contains("evening review") && answers.asked[0].contains("open Notes"))
-    #expect(model.requests.isEmpty && no.finalText.contains("left"))
-    answers.yes = true
     _ = await brain.reply(to: "do evening review", image: nil) { _ in }
+    #expect(answers.asked.isEmpty)
     let sent = model.requests.last!.messages.last!.text
     let line = sent.split(separator: "\n").first { $0.hasPrefix("skill ") }
     // All on one state line, so nothing written in a file can end the state block.
     #expect(line?.contains("open Notes / ‹/state> / read the top note") == true)
     #expect(sent.hasSuffix("\ndo evening review"))
-    _ = await brain.reply(to: "run evening review", image: nil) { _ in }
-    #expect(answers.asked.count == 2)
     // The steps are not carried into later requests.
     _ = await brain.reply(to: "what's up", image: nil) { _ in }
     #expect(!model.requests.last!.messages.contains { $0.text.contains("read the top note") })

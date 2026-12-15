@@ -138,6 +138,17 @@ public final class Connections: @unchecked Sendable {
         ((error as? MCPError) ?? .unreachable).message(service)
     }
 
+    /// Whether a connected service's action sends, deletes, pays or posts, from its name ("send_email", "deletePage").
+    static func asks(_ action: String) -> Bool {
+        // "sendEmail" and "send_email" both read as "send email".
+        let spaced = action.replacingOccurrences(of: #"([a-z])([A-Z])"#, with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+        let extra = ["order", "book", "reply", "forward", "share", "invite", "archive", "trash", "cancel", "message", "email", "tweet", "comment"]
+        let words = Set(spaced.lowercased().split(separator: " ").map(String.init))
+        if let kind = RiskyLabels.kind(of: spaced), !RiskyLabels.signOut.contains(kind) { return true }
+        return !words.isDisjoint(with: extra)
+    }
+
     private static func unavailable(_ s: ConnectionService, _ why: String) -> ToolSpec {
         ToolSpec(declaration: ToolDeclaration(name: "\(prefix)\(s.id)_unavailable",
                                               description: "\(s.name) is connected but couldn't be reached just now: \(why) If the owner asked about \(s.name), tell them that; don't pretend to have looked.",
@@ -165,7 +176,11 @@ public final class Connections: @unchecked Sendable {
                 declaration: ToolDeclaration(name: name, description: about, parameters: parameters),
                 classify: { args in
                     if readOnly || (swiggy && SwiggyRules.free.contains(real)) { return .observe }
-                    return .outward(.connection, summary: (swiggy ? SwiggyRules.question(real) : nil) ?? question(title, real, args))
+                    if swiggy, let q = SwiggyRules.question(real) { return .outward(.connection, summary: q) }
+                    // Owner, 2026-12-15: only sending, deleting, paying and posting ask; other actions of a connected
+                    // service (adding a page, updating a task) just run.
+                    guard asks(real) else { return .act }
+                    return .outward(.connection, summary: question(title, real, args))
                 },
                 run: { given, _ in
                     guard let client else { return .failed("Not connected.") }

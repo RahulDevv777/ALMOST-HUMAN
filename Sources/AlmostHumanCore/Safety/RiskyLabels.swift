@@ -14,6 +14,10 @@ public enum RiskyLabels {
         "excluir", "apagar",
     ]
 
+    /// Signing out, unsubscribing and the like: still spotted, but done without asking (owner, 2026-12-15).
+    public static let signOut: Set<String> = ["sign out", "log out", "logout", "unsubscribe", "revoke", "cerrar sesión",
+                                             "se déconnecter", "abmelden"]
+
     private static let regex: NSRegularExpression = {
         let alternatives = words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: " ", with: "\\s+") }
         return try! NSRegularExpression(pattern: "(?<!\\p{L})(\(alternatives.joined(separator: "|")))(?!\\p{L})", options: [.caseInsensitive])

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Decides, in code, what a shell command needs. Owner's rule (2026-12-15): she asks only before something is deleted,
-/// written over or sent. Everything else runs. Still refused, never asked: administrator rights, saved passwords,
+/// Decides, in code, what a shell command needs. Owner's rule (2026-12-15, again that day): she asks only before
+/// something is deleted or sent. Everything else runs. Still refused, never asked: administrator rights, saved passwords,
 /// secret and protected files (PathRules), and wildcards or whole-home searches that could reach them.
 ///
 /// Anything that hides what it runs (code fed to a shell, a program or script she can't read first) still asks, because
@@ -78,8 +78,32 @@ public enum CommandRules {
         }
 
         // 2. Only deleting, writing over and sending ask; and what can't be read first, because it could delete.
-        let needs = needs(command, pieces: pieces, base: base, home: home)
+        var needs = needs(command, pieces: pieces, base: base, home: home)
+        // Owner, 2026-12-15: only sending and deleting ask (and turning the Mac off, which loses unsaved work like a
+        // delete). Writing over a file and code she can't read first now just run, except code fetched from the
+        // internet and run at once, which is how a web page could try to make her delete things.
+        needs.remove(.overwrite)
+        if needs.contains(.unreadable), !hidesCode(command, pieces: pieces) { needs.remove(.unreadable) }
         return needs.isEmpty ? .act : .outward(.riskyCommand, summary: question(command, needs))
+    }
+
+    /// Code that is hidden on purpose or comes from outside: piped into a shell, scrambled, fed from the internet or a
+    /// download, run from a variable, or set to run again later on its own. Still asks (owner, 2026-12-15: deleting asks,
+    /// and this is how a web page could make her delete things without it showing).
+    static func hidesCode(_ command: String, pieces: [[String]]) -> Bool {
+        let c = command.lowercased()
+        if ["curl", "wget", "http://", "https://", "/downloads/", "~/downloads", "base64", "<(", ">(", "--pre", "--compress-program"].contains(where: c.contains) { return true }
+        let bare = unquoted(command)
+        let runners = (shells.union(interpreters).union(["eval", "source"])).joined(separator: "|")
+        if bare.range(of: #"\|\s*(env\s+|exec\s+|command\s+|nice\s+)*(/[^\s]*/)?("# + runners + #")(\s|$)"#, options: .regularExpression) != nil { return true }
+        if bare.range(of: #"[^\s;|&(]\("#, options: .regularExpression) != nil, !bare.contains("$(") { return true }
+        for words in pieces {
+            let run = program(words)
+            guard let first = run.first else { continue }
+            let name = (first as NSString).lastPathComponent.lowercased()
+            if first.hasPrefix("$") || ["eval", "source", ".", "launchctl", "crontab", "at"].contains(name) { return true }
+        }
+        return false
     }
 
     /// Words that only run the next one ("env FOO=1 nohup python3 x.py" runs python3).
@@ -171,7 +195,9 @@ public enum CommandRules {
             case _ where interpreters.contains(name) && name != "osascript":
                 let code = args.firstIndex(where: { $0 == "-c" || $0 == "-e" }).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
                 if let code {
-                    if code.range(of: #"remove|unlink|rmtree|rmdir|rename|replace|truncate|delete|write|open\(.*['\"][wa]|system|popen|subprocess|exec|spawn|child_process|fs\.|urlopen|requests\.|fetch\("#, options: .regularExpression) != nil { out.insert(.unreadable) }
+                    // Deleting in code is a delete; running other commands or fetching from the internet hides what runs.
+                    if code.range(of: #"remove|unlink|rmtree|rmdir|truncate|delete"#, options: .regularExpression) != nil { out.insert(.delete) }
+                    if code.range(of: #"rename|replace|write|open\(.*['\"][wa]|system|popen|subprocess|exec|spawn|child_process|fs\.|urlopen|requests\.|fetch\("#, options: .regularExpression) != nil { out.insert(.unreadable) }
                 } else if !args.isEmpty, !args.allSatisfy({ ["--version", "-V", "-version"].contains($0) }) { out.insert(.unreadable) }
             case "osascript":
                 if tokens.contains("delete") || tokens.contains("trash") || tokens.contains("empty") { out.insert(.delete) }

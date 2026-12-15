@@ -96,10 +96,12 @@ public enum HandsTools {
         for s in steps where s.kind == .clickText || s.kind == .choose {
             let words = (s.kind == .choose ? s.option : s.text) ?? ""
             guard let kind = RiskyLabels.kind(of: words) else { continue }
-            // Sending asks only in email; deleting, paying, buying and the rest ask everywhere.
-            if sendWords.contains(kind) && !mail { continue }
+            // Owner, 2026-12-15: sending, deleting, paying and posting ask, in every app; signing out just happens.
+            if RiskyLabels.signOut.contains(kind) { continue }
             return .outward(.riskyClick, summary: "Shall I press \"\(words)\" in \(app) for you?")
         }
+        // Return in a chat app sends the message to a person: that asks too (owner, 2026-12-15).
+        if !mail, let q = sendQuestion(a, windows: windows) { return .outward(.sendMessage, summary: q) }
         // Return, a click at a point or a typed line break can send an email; elsewhere they just run.
         if mail, let s = steps.first(where: { submits($0) || ($0.kind == .key && $0.key?.lowercased().replacingOccurrences(of: " ", with: "") == "cmd+shift+d") }) {
             let what = s.kind == .clickAt ? "click a spot" : s.kind == .key ? "press \(s.key ?? "Return")" : "start a new line"
