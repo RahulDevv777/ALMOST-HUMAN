@@ -94,6 +94,9 @@ struct VoiceTab: View {
             Toggle("Sound and trackpad tap", isOn: Binding(get: { model.config.voice.sounds }, set: { model.config.voice.sounds = $0; model.save() }))
             Text("A soft bubble when it wakes and sleeps, and a light tap on the trackpad.")
                 .font(.caption).foregroundStyle(.secondary)
+            Toggle("Show where she clicks", isOn: Binding(get: { model.config.voice.showHand }, set: { model.config.voice.showHand = $0; model.save() }))
+            Text("On: a dot glides to each button she presses, so you can watch her work. Off: she works a little quicker, unseen.")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text("Speed")
                 Slider(value: Binding(get: { model.config.voice.speed }, set: { model.config.voice.speed = $0 }), in: 0.8...1.2) { editing in

@@ -83,3 +83,11 @@ private func pick(awake: Bool = true, mode: PresenceMode = .notchAndOrb, _ big: 
     #expect(!Unprompted.mayTalk(closedAt: closed, now: closed.addingTimeInterval(59)))
     #expect(Unprompted.mayTalk(closedAt: closed, now: closed.addingTimeInterval(60)))
 }
+
+// Plan 2026-12-15 (E): the dot that shows where she clicks is on unless turned off, and an old settings file keeps it on.
+@Test func herHandShowsUnlessTurnedOff() throws {
+    #expect(VoiceSettings().showHand)
+    #expect(try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"voice":"af_heart"}"#.utf8)).showHand)
+    var s = VoiceSettings(); s.showHand = false
+    #expect(try !JSONDecoder().decode(VoiceSettings.self, from: JSONEncoder().encode(s)).showHand)
+}

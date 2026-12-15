@@ -122,7 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.board.pictures = m.boardPictures
         // Her hand on the screen: a dot that glides to what she is about to click.
         let hand = HandPanel()
-        HandMarker.show = { r in await hand.touch(r) }
+        HandMarker.show = { [weak m] r in
+            guard await MainActor.run(body: { m?.config.voice.showHand ?? false }) else { return }
+            await hand.touch(r)
+        }
         // The picture library is read in the background now, so the first drawing doesn't wait for it.
         Task.detached(priority: .utility) { _ = SketchLibrary.shared }
         // Swiggy's payment page (the QR code the owner scans) opens in their default browser.

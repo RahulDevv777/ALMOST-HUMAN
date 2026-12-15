@@ -16,7 +16,7 @@ func finishedRequestsGoAtOnce(_ heard: String) {
 }
 
 @Test func sameThingWordedDifferently() {
-    #expect(SameThing.same("Wake me up", "I have to wake up at 6 pm", timed: true))
+    #expect(SameThing.same("Water the plants", "I need to water the plants at 5 pm", timed: true))
     #expect(SameThing.same("Dentist appointment", "Dentist", timed: true))
     #expect(SameThing.same("Milk", "milk", timed: false))
     #expect(!SameThing.same("Call mom", "Call dad", timed: true))

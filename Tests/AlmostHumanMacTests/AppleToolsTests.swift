@@ -240,22 +240,22 @@ func ordinaryRemindersAreStillAdded(_ title: String) async throws {
     #expect(cal.relisted.map(\.0) == ["1"] && cal.deleted.isEmpty)
 }
 
-// Owner, 2026-12-15 (things done twice): the same wake-up reminder was added twice in two requests, worded differently.
+// Owner, 2026-12-15 (things done twice): the same reminder was added twice in two requests, worded differently.
 // Something already there for the same time is not added again; different things at the same time still are.
 @Test func aReminderOrEventAlreadyThereIsNotAddedTwice() async throws {
     let cal = FakeCalendar()
     let d = { DateArg.parse($0, timeZone: ist)! }
-    cal.reminderList = [ReminderInfo(id: "R1", title: "Wake me up", due: d("2026-12-15T18:00"), done: false, list: "Reminders"),
+    cal.reminderList = [ReminderInfo(id: "R1", title: "Water the plants", due: d("2026-12-03T17:00"), done: false, list: "Reminders"),
                         ReminderInfo(id: "R2", title: "Milk", due: nil, done: false, list: "Shopping")]
     let t = tool(tools(cal), "reminders")
-    let again = try await t.run(.object(["action": .string("add"), "title": .string("I have to wake up at 6 pm"), "due": .string("2026-12-15T18:00")]), ctx)
+    let again = try await t.run(.object(["action": .string("add"), "title": .string("I need to water the plants at 5 pm"), "due": .string("2026-12-03T17:00")]), ctx)
     #expect(again.status == .ok && again.text.contains("Already there") && cal.addedReminders.isEmpty)
     let milk = try await t.run(.object(["action": .string("add"), "title": .string("milk"), "list": .string("Shopping")]), ctx)
     #expect(milk.text.contains("Already there") && cal.addedReminders.isEmpty)
     // Something else at the same time, or the same words at another time, is a new reminder.
-    _ = try await t.run(.object(["action": .string("add"), "title": .string("Call Alex"), "due": .string("2026-12-15T18:00")]), ctx)
-    _ = try await t.run(.object(["action": .string("add"), "title": .string("Wake me up"), "due": .string("2026-12-16T07:00")]), ctx)
-    #expect(cal.addedReminders.map(\.0) == ["Call Alex", "Wake me up"])
+    _ = try await t.run(.object(["action": .string("add"), "title": .string("Call Alex"), "due": .string("2026-12-03T17:00")]), ctx)
+    _ = try await t.run(.object(["action": .string("add"), "title": .string("Water the plants"), "due": .string("2026-12-04T07:00")]), ctx)
+    #expect(cal.addedReminders.map(\.0) == ["Call Alex", "Water the plants"])
 
     cal.events = [EventInfo(id: "E1", title: "Dentist appointment", start: d("2026-12-03T15:00"), end: d("2026-12-03T16:00"), location: nil, calendar: "Home", allDay: false)]
     let c = tool(tools(cal), "calendar")

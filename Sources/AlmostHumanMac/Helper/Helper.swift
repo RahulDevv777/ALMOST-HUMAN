@@ -64,7 +64,8 @@ public enum Helper {
             case "operate": return narrow(t, refuse: { rules.refusal(tool: "operate", args: $0) }, run: { a, _ in
                 let steps = (a["steps"]?.arrayValue ?? []).compactMap(Step.parse)
                 guard !steps.isEmpty else { return .failed("No steps I understand.") }
-                return await StepRunner(driver: driver).run(steps, target: a["target"]?.stringValue ?? "", rules: rules)
+                // A helper works on its own while the owner is busy: no dot, no pause for one.
+                return await StepRunner(driver: driver, hand: nil).run(steps, target: a["target"]?.stringValue ?? "", rules: rules)
             })
             case "notebook": return narrow(t, refuse: { $0["action"]?.stringValue == "add" ? nil : "A helper only adds notes." })
             default: return nil

@@ -28,6 +28,8 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
     public var sounds = true
     /// Answer only the owner's voice, once they've taught her it (Settings → Voice).
     public var onlyMyVoice = true
+    /// A dot that glides to each button she presses, so the owner can watch her work. Off: she works quickly, unseen.
+    public var showHand = true
     public init() {}
 
 
@@ -43,6 +45,7 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         showWords = try c.decodeIfPresent(Bool.self, forKey: .showWords) ?? d.showWords
         sounds = (try? c.decodeIfPresent(Bool.self, forKey: .sounds)) ?? d.sounds
         onlyMyVoice = (try? c.decodeIfPresent(Bool.self, forKey: .onlyMyVoice)) ?? d.onlyMyVoice
+        showHand = (try? c.decodeIfPresent(Bool.self, forKey: .showHand)) ?? d.showHand
     }
 }
 
