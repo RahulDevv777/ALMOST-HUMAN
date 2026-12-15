@@ -52,7 +52,19 @@ public final class SketchLibrary: @unchecked Sendable {
 
     /// The drawing for a word or two ("bicycle", "fire truck", "teeth"): its own name first, then a drawing tagged
     /// with it, then each word on its own. nil when nothing fits.
-    public func find(_ what: String) -> String? {
+    public func find(_ what: String) -> String? { match(what)?.name }
+
+    /// The drawing for a word or two, and whether it is that very thing (`exact`: its own name, or the name with a
+    /// plural taken off) or only near it (tagged with it, or with one of its words: "spaceship" is a UFO).
+    public func match(_ what: String) -> (name: String, exact: Bool)? {
+        guard let hit = lookup(what) else { return nil }
+        let p = Self.plain(what)
+        let names = [p, String(p.dropLast()), String(p.dropLast(2))].map { $0.replacingOccurrences(of: " ", with: "-") }
+        let irregular = ["teeth": "tooth", "feet": "foot", "mice": "mouse"]
+        return (hit, names.contains(hit) || irregular[p] == hit)
+    }
+
+    private func lookup(_ what: String) -> String? {
         let p = Self.plain(what)
         guard !p.isEmpty else { return nil }
         var tries = [p]
@@ -73,7 +85,7 @@ public final class SketchLibrary: @unchecked Sendable {
         let words = p.split(separator: " ").map(String.init)
         guard words.count > 1 else { return nil }
         for w in words.reversed() where w.count >= 3 {
-            if let hit = find(w) { return hit }
+            if let hit = lookup(w) { return hit }
         }
         return nil
     }

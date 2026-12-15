@@ -62,3 +62,17 @@ private func args(_ s: String) -> JSONValue { try! JSONValue(parsing: s) }
     // A search box in a browser is not a send.
     #expect(t.sends(args(#"{"target":"Safari","steps":[{"do":"type","text":"sunrise"},{"do":"key","key":"return"}]}"#)) == nil)
 }
+
+// Owner, 2026-12-15: the brain is no longer told to hold messages as drafts, so the app's own check is the only guard.
+// Return (or a Send button) in any chat app must still ask; a search box must not.
+@Test func pressingReturnInAChatAppAsksBeforeItSends() {
+    let t = HandsTools.make(driver: FakeDriver([FakeNode("AXWindow")]), listWindows: { ["Slack — general (front)", "Messages — Alex", "Telegram — Alex"] }).first { $0.name == "operate" }!
+    for app in ["Messages", "Slack", "Telegram", "Discord"] {
+        let r = t.classify(args(#"{"target":"\#(app)","steps":[{"do":"type","text":"see you at five"},{"do":"key","key":"return"}]}"#))
+        guard case .outward(.sendMessage, _) = r else { Issue.record("\(app): \(r)"); continue }
+    }
+    guard case .outward(.sendMessage, _) = t.classify(args(#"{"steps":[{"do":"type","text":"on my way"},{"do":"key","key":"enter"}]}"#)) else {
+        Issue.record("the front chat app's Enter didn't ask"); return
+    }
+    #expect(t.classify(args(#"{"target":"Safari","steps":[{"do":"type","text":"weather"},{"do":"key","key":"return"}]}"#)) == .act)
+}

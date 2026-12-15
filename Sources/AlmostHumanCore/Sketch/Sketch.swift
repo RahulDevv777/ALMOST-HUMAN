@@ -89,6 +89,16 @@ public struct Sketch: Sendable, Equatable {
         "chart": "chart-bar", "search": "search", "cart": "shopping-cart", "signal": "wifi", "food": "tools-kitchen-2",
     ]
 
+    /// What to ask the image model to draw for a part: the thing it names (`prop`) when the library has no drawing of
+    /// that very thing, only something near it or nothing. nil when the library's own drawing is right.
+    public static func wanted(for part: Part, library: SketchLibrary? = SketchLibrary.shared) -> String? {
+        guard let p = part.prop?.trimmingCharacters(in: .whitespaces), SketchLibrary.plain(p).count >= 3 else { return nil }
+        // Without the library there is no telling what is missing, so nothing is asked for.
+        guard let library, !props.contains(p.lowercased()) else { return nil }
+        if let m = library.match(p), m.exact { return nil }
+        return SketchLibrary.plain(p)
+    }
+
     /// The picture for a part: the one it names (any of the library's thousands), else one its words suggest, else none
     /// (it gets a numbered circle). A name from the library is used as it is; one of the few drawn in code is swapped
     /// for the library's proper drawing of it when there is one.

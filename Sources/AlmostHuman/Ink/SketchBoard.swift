@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import AlmostHumanCore
 import AlmostHumanMac
@@ -11,6 +12,8 @@ import AlmostHumanMac
 final class SketchBoard: SketchShower {
     /// The clip her voice is playing now, so the board draws and captions in step with it.
     var clip: @Sendable () async -> SpokenClip? = { nil }
+    /// Makes a drawing of something the picture library has no proper drawing of. nil: no image model.
+    var pictures: BoardPictures?
     /// Writes what the board did to her activity log (never the words).
     var note: @MainActor (String) -> Void = { _ in }
     /// Tells whether the board is up, so the orb comes down for it.
@@ -72,7 +75,33 @@ final class SketchBoard: SketchShower {
         shown(true)
         page = i
         live = fresh
+        fetchDrawings(plan, into: fresh)
         return true
+    }
+
+    /// Asks the image model for each drawing this page wants; each fades in when it comes. Never holds the page up.
+    private func fetchDrawings(_ plan: SketchPlan, into live: BoardLive) {
+        guard let pictures else { return }
+        var wanted: [String] = []
+        for m in plan.marks { if case .drawing(let what, _) = m.shape, !wanted.contains(what) { wanted.append(what) } }
+        for what in wanted {
+            Task { [weak self, weak live] in
+                let started = Date()
+                let out = await pictures.picture(of: what)
+                guard let live else { return }
+                switch out {
+                case .picture(let data):
+                    guard let src = CGImageSourceCreateWithData(data as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                        self?.note("board picture unreadable"); return
+                    }
+                    live.pictureAt[what] = Date()
+                    live.pictures[what] = img
+                    self?.note(String(format: "board picture drawn in %.1f s", Date().timeIntervalSince(started)))
+                case .none(let why):
+                    self?.note("board picture not made: \(why)")
+                }
+            }
+        }
     }
 
     private func startFollowing() {
@@ -126,6 +155,9 @@ final class BoardLive: ObservableObject {
     @Published var caption = ""
     @Published var pageLabel = ""
     @Published private(set) var step: Int?
+    /// Drawings from the image model, by what they show, and when each came (for its fade).
+    @Published var pictures: [String: CGImage] = [:]
+    var pictureAt: [String: Date] = [:]
     var speechStart: Date?
     private(set) var reachedAt: [Int: Date] = [:]
 
@@ -267,6 +299,17 @@ struct SketchBoardView: View {
             let seed = i &* 7 &+ 3
             switch m.shape {
             case .wash: continue
+            case .drawing(let what, let r):
+                // The image model's drawing, once it has come: over the stand-in, fading in (BoardPictures).
+                guard let img = live.pictures[what], let came = live.pictureAt[what] else { continue }
+                let fade = min(1, max(0, Date().timeIntervalSince(came) / 0.6)) * min(1, p * 1.4)
+                guard fade > 0 else { continue }
+                ctx.fill(Path(r.insetBy(dx: -4, dy: -4)), with: .color(paper.opacity(fade)))
+                var c = ctx
+                c.opacity = fade
+                c.blendMode = .multiply
+                c.draw(Image(decorative: img, scale: 1), in: r.insetBy(dx: -r.width * 0.12, dy: -r.height * 0.12))
+                continue
             case .text(let words, let r, let s, let centered):
                 var shown = words
                 var alpha = min(1, max(0, (p - 0.25) / 0.6))
@@ -320,7 +363,7 @@ struct SketchBoardView: View {
             let path = curved ? Pencil.curve(pts, seed: seed) : Pencil.line(pts, seed: seed, wobble: 0.7)
             let head: Path? = arrow && pts.count >= 2 ? Pencil.head(pts[pts.count - 1], from: curved ? pts[pts.count - 2] : pts[pts.count - 2], seed: seed + 5) : nil
             return (path, head, dashed)
-        case .text, .wash: return (Path(), nil, false)
+        case .text, .wash, .drawing: return (Path(), nil, false)
         }
     }
 }

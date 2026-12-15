@@ -119,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.cards.bubble = panel
         m.board.clip = { [speech = m.speechQueue] in await speech.clip }
         m.board.note = { [weak m] in m?.boardNote($0) }
+        m.board.pictures = m.boardPictures
+        // The picture library is read in the background now, so the first drawing doesn't wait for it.
+        Task.detached(priority: .utility) { _ = SketchLibrary.shared }
         // Swiggy's payment page (the QR code the owner scans) opens in their default browser.
         m.connections.onOpen { url in Task { @MainActor in NSWorkspace.shared.open(url) } }
         watch = m.typeBox.$question.sink { [weak panel] box in

@@ -18,7 +18,7 @@ private func args(_ kind: String, _ parts: [JSONValue], _ more: [String: JSONVal
 private func rects(_ p: SketchPlan) -> [CGRect] {
     p.marks.compactMap { m -> CGRect? in
         switch m.shape {
-        case .box(let r), .ellipse(let r), .prop(_, let r), .wash(let r): return r
+        case .box(let r), .ellipse(let r), .prop(_, let r), .drawing(_, let r), .wash(let r): return r
         case .text(_, let r, _, _): return r
         case .path: return nil
         }

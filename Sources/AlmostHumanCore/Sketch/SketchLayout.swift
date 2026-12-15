@@ -11,6 +11,8 @@ public struct SketchMark: Sendable, Equatable {
         case path([CGPoint], curved: Bool, arrow: Bool, dashed: Bool)
         case text(String, CGRect, Style, centered: Bool)
         case prop(String, CGRect)
+        /// A drawing from the image model of this thing, put over what is drawn here once it arrives (BoardPictures).
+        case drawing(String, CGRect)
         /// A highlighter swipe across, in her colour.
         case wash(CGRect)
     }
@@ -58,10 +60,11 @@ public enum SketchLayout {
 
     /// A part drawn as a little picture, or a numbered circle when nothing fits; never a box.
     static func picture(_ p: Sketch.Part, _ i: Int, in r: CGRect) -> [SketchMark] {
-        if let name = Sketch.picture(for: p) { return [SketchMark(shape: .prop(name, r), step: i)] }
+        let real = Sketch.wanted(for: p).map { [SketchMark(shape: .drawing($0, r), step: i)] } ?? []
+        if let name = Sketch.picture(for: p) { return [SketchMark(shape: .prop(name, r), step: i)] + real }
         let d = min(r.width, r.height) * 0.62
         let c = CGRect(x: r.midX - d / 2, y: r.midY - d / 2, width: d, height: d)
-        return [SketchMark(shape: .ellipse(c), step: i), text("\(i + 1)", c, .heading, i)]
+        return [SketchMark(shape: .ellipse(c), step: i), text("\(i + 1)", c, .heading, i)] + real
     }
 
     // MARK: flow: pictures in a row (two rows, snaking back, when there are more than 4), words under each, arrows between.

@@ -52,3 +52,56 @@ private let library: SketchLibrary? = {
     part.prop = "person"
     #expect(Sketch.picture(for: part, library: nil) == "person")
 }
+
+// The image model fills in what the library has no proper drawing of, and never holds a drawing up.
+private final class SlowTransport: HTTPTransport, @unchecked Sendable {
+    func lines(_ request: URLRequest) async throws -> AsyncThrowingStream<String, Error> {
+        try await Task.sleep(for: .seconds(5))
+        return AsyncThrowingStream { $0.finish() }
+    }
+}
+
+private func scratch() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("board-pictures-\(UUID().uuidString)")
+}
+
+@Test func onlyThingsTheLibraryLacksGoToTheImageModel() throws {
+    let lib = try #require(library)
+    func part(_ prop: String?) -> Sketch.Part { var p = Sketch.Part(label: "It", say: ""); p.prop = prop; return p }
+    #expect(Sketch.wanted(for: part("elephant"), library: lib) == "elephant")      // not in the library
+    #expect(Sketch.wanted(for: part("spaceship"), library: lib) == "spaceship")    // only something near it (a UFO)
+    #expect(Sketch.wanted(for: part("rocket"), library: lib) == nil)               // the library has that very thing
+    #expect(Sketch.wanted(for: part("buses"), library: lib) == nil)
+    #expect(Sketch.wanted(for: part("person"), library: lib) == nil)               // one of the built-in pictures
+    #expect(Sketch.wanted(for: part(nil), library: lib) == nil)
+    #expect(Sketch.wanted(for: part("elephant"), library: nil) == nil)              // no library, no asking
+}
+
+@Test func theImageModelIsAskedOnceAndKeptOnDisk() async throws {
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+    let fake = FakeTransport(lines: [#"{"artifacts":[{"base64":"\#(png.base64EncodedString())","finishReason":"SUCCESS","seed":7}]}"#])
+    let folder = scratch()
+    let pics = BoardPictures(transport: fake, key: { "test-key" }, folder: folder)
+    #expect(await pics.picture(of: "an elephant") == .picture(png))
+    #expect(await pics.picture(of: "an elephant") == .picture(png))
+    #expect(fake.requests.count == 1)
+    let req = try #require(fake.requests.first)
+    #expect(req.url == BoardPictures.endpoint)
+    let body = try #require(req.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+    #expect(Set(body.keys) == ["prompt", "steps", "seed"])   // the service refuses fields it doesn't know
+    #expect((body["prompt"] as? String)?.contains("line drawing of an elephant") == true)
+    try? FileManager.default.removeItem(at: folder)
+}
+
+@Test func theImageModelFailingIsAQuietNo() async {
+    let folder = scratch()
+    #expect(await BoardPictures(transport: FakeTransport(), key: { nil }, folder: folder).picture(of: "elephant") == .none(why: "no NVIDIA key"))
+    let filtered = FakeTransport(lines: [#"{"artifacts":[{"base64":"","finishReason":"CONTENT_FILTERED","seed":1}]}"#])
+    #expect(await BoardPictures(transport: filtered, key: { "k" }, folder: folder).picture(of: "elephant") == .none(why: "image model: content_filtered"))
+    let busy = FakeTransport(error: .rateLimited(retryAfter: nil))
+    #expect(await BoardPictures(transport: busy, key: { "k" }, folder: folder).picture(of: "elephant") == .none(why: "image model: busy"))
+    let started = Date()
+    let slow = await BoardPictures(transport: SlowTransport(), key: { "k" }, folder: folder, wait: 0.3).picture(of: "elephant")
+    #expect(slow == .none(why: "image model took over 0 s"))
+    #expect(Date().timeIntervalSince(started) < 2)
+}
