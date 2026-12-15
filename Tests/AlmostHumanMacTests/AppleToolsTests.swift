@@ -264,19 +264,3 @@ func ordinaryRemindersAreStillAdded(_ title: String) async throws {
     _ = try await c.run(.object(["action": .string("add"), "title": .string("Team lunch"), "start": .string("2026-12-03T15:00")]), ctx)
     #expect(cal.added.map(\.title) == ["Team lunch"])
 }
-
-@Test func aFactAboutTheOwnerIsRememberedNotAddedAsAReminder() async throws {
-    let cal = FakeCalendar()
-    let t = tool(tools(cal), "reminders")
-    for fact in ["My name is Alex", "my name's Alex.", "Call me Alex", "I like green tea", "I'm allergic to peanuts", "I live in Springfield"] {
-        let r = try await t.run(.object(["action": .string("add"), "title": .string(fact)]), ctx)
-        #expect(r.status == .failed && r.text.contains("memory"), "\(fact)")
-    }
-    #expect(cal.addedReminders.isEmpty)
-    // Things to do still go in, and so does a fact with a time on it.
-    for todo in ["Buy green tea", "Call Alex about the name tag", "I like to call Mum on Sundays, remind me", "My name tag for the conference"] {
-        _ = try await t.run(.object(["action": .string("add"), "title": .string(todo)]), ctx)
-    }
-    _ = try await t.run(.object(["action": .string("add"), "title": .string("My birthday is today"), "due": .string("2026-12-03T09:00")]), ctx)
-    #expect(cal.addedReminders.count == 5)
-}

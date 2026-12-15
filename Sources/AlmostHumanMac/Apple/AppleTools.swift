@@ -64,7 +64,7 @@ public enum AppleTools {
                 description: "The owner's Reminders and lists (shopping, to-do and so on). list: open reminders with ids; give list for one list, today for what is due today or overdue. add: one item per call, optional list (made if new) and due time (alerts then). complete: tick one off. snooze: move one later, by minutes from now or to a new due. move: put one on another list (give title and the list it goes to); never delete and add again to move. delete: remove one for good (asks the owner; give its exact title, and the id if several share it). complete and snooze take an id, or title words when only one matches. Not for the daily reminder about pending notes: that is notebook, action evening, alone. Something to be DONE at a time (a briefing, a check) is schedule, and a message to be SENT at a time is scheduled_message, not a reminder.",
                 parameters: .object([
                     "action": .string("What to do", oneOf: ["list", "add", "complete", "snooze", "move", "delete"]),
-                    "title": .string("add: the thing to do or be reminded of (a fact about the owner, like their name or what they like, is not a reminder: that goes to memory). complete, snooze, delete: which one"),
+                    "title": .string("add: what to remember. complete, snooze, delete: which one"),
                     "list": .string("The list's name, e.g. Shopping"), "today": .boolean("list: only due today or overdue"),
                     "due": .string("add, snooze: e.g. 2026-12-02T18:00"), "minutes": .number("snooze: this many minutes from now"),
                     "notes": .string("add: optional"), "id": .string("The reminder's id from list"),
@@ -95,10 +95,6 @@ public enum AppleTools {
                 case "add":
                     guard !title.isEmpty else { return .failed("What should the reminder say?") }
                     // BUG-26: held in code, so one request can't ring twice.
-                    // Something the owner says about themselves ("my name is…", "I'm allergic to…") is remembered, not a to-do.
-                    if due == nil, Reminders.isFactAboutOwner(title) {
-                        return .failed("No reminder made: \"\(title)\" is something about the owner, not a thing to do. Keep it with memory (remember) instead, and tell them you'll remember it.")
-                    }
                     if Reminders.isAboutPendingNotes(title) {
                         return .failed("No Apple reminder made: a reminder about pending notes is Almost Human's own notebook evening setting. If they asked for something else, give that as the title.")
                     }
@@ -190,16 +186,6 @@ public enum AppleTools {
 
 /// Matching what the owner calls a list or a reminder to what is really there.
 enum Reminders {
-    /// A fact about the owner said as one ("My name is Alex", "I like green tea"), with nothing to do in it.
-    static func isFactAboutOwner(_ title: String) -> Bool {
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        let fact = #"(?i)^(that\s+)?(my\s+name\s+is|my\s+name's|call\s+me|i'?m\s+called|i\s+am\s+called|my\s+birthday\s+is|"#
-            + #"my\s+favou?rite|i\s+(really\s+)?(like|love|prefer|hate|dislike)|i'?m\s+allergic|i\s+am\s+allergic|i\s+live\s+in|"#
-            + #"i'?m\s+from|i\s+am\s+from|i\s+work\s+(at|as|in|for))\b"#
-        return t.range(of: fact, options: .regularExpression) != nil
-            && t.range(of: #"(?i)\b(remind|buy|call(?!\s+me\b)|book|pay|get|pick\s+up|send|email|text)\b"#, options: .regularExpression) == nil
-    }
-
     static func isAboutPendingNotes(_ title: String) -> Bool {
         title.range(of: #"(?i)\bpending\s+notes?\b"#, options: .regularExpression) != nil
     }
