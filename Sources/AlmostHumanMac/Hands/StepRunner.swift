@@ -142,7 +142,11 @@ public struct StepRunner: Sendable {
             if HandsTools.isWhatsApp(app: app, title: window.root.title), HandsTools.sendsByHand(step) {
                 return await finish(.failed, HandsTools.whatsAppReason)
             }
-            let found = UITree.collect(from: window.root)
+            // Walking the window is the slow part of a step on a big app: only the steps that look for a control do it
+            // (speed, 2026-12-15). A key, typing, scrolling, a wait or a click at a spot never needed the walk.
+            let needsControls = step.kind == .clickText || step.kind == .fill || step.kind == .choose
+            let found: (controls: [(UIControl, UINode)], text: [String], truncated: Bool) =
+                needsControls ? UITree.collect(from: window.root) : ([], [], false)
             let nearFrames = step.near.flatMap { n in found.controls.filter { TextMatch.normal($0.0.text).contains(TextMatch.normal(n)) }.compactMap(\.0.frame) } ?? []
             func node(for c: UIControl) -> UINode? { found.controls.first { $0.0.id == c.id }?.1 }
             func needFront() async -> String? { await driver.bringToFront(app) ? nil : "\(app) isn't in front, so I didn't type or click there." }
@@ -230,7 +234,7 @@ public struct StepRunner: Sendable {
                     // shortcut: English names; another language falls through to "couldn't see them arrive".
                     var field = await textField(app)
                     if field == nil, window.root.title == "Open",
-                       let new = found.controls.first(where: { $0.0.role == "AXButton" && $0.0.text == "New Document" })?.1 {
+                       let new = UITree.collect(from: window.root).controls.first(where: { $0.0.role == "AXButton" && $0.0.text == "New Document" })?.1 {
                         try new.press()
                         done.append("pressed \"New Document\" in the Open window")
                     }

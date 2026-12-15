@@ -124,3 +124,45 @@ private func step(_ json: String) -> Step { Step.parse(try! JSONValue(parsing: j
     let r = await StepRunner(driver: d).run([step(#"{"do":"key","key":"cmd+n"}"#)], target: "Passwords")
     #expect(d.keys.isEmpty && r.status == .failed)
 }
+
+// Speed (2026-12-15): a step that never looks at the controls (a key, typing, scrolling, a wait, a click at a spot)
+// must not walk the whole window first. Walking an app's window is the slow part of a step on a big app.
+private final class CountingWindow: UINode, @unchecked Sendable {
+    let role = "AXWindow", subrole: String? = nil, label: String? = nil, value: String? = nil, placeholder: String? = nil
+    let enabled = true
+    var title: String? { "W" }
+    var frame: CGRect? { CGRect(x: 0, y: 0, width: 400, height: 300) }
+    private(set) var walks = 0
+    var children: [UINode] { walks += 1; return [] }
+    func press() throws {}
+    func setValue(_ s: String) throws {}
+    func focus() throws {}
+}
+
+@Test func stepsThatNeedNoControlsDontWalkTheWindow() async {
+    let window = CountingWindow()
+    let d = FakeDriver([FakeNode("AXWindow")])
+    d.trees = []   // not used: the driver below serves the counting window
+    let driver = WindowServingDriver(window, base: d)
+    let r = await StepRunner(driver: driver).run([step(#"{"do":"key","key":"cmd+l"}"#), step(#"{"do":"type","text":"hello"}"#),
+                                                  step(#"{"do":"scroll","direction":"down"}"#), step(#"{"do":"wait","seconds":0}"#),
+                                                  step(#"{"do":"click_at","x":5,"y":5}"#)], target: "front")
+    #expect(r.status != .failed)
+    // Only the closing "Now showing" read walks the window: once, not once per step.
+    #expect(window.walks == 1)
+}
+
+/// Serves one given window and forwards everything else to a plain fake.
+private final class WindowServingDriver: AppDriver, @unchecked Sendable {
+    let window: UINode, base: FakeDriver
+    init(_ w: UINode, base: FakeDriver) { window = w; self.base = base }
+    func window(_ target: String) async throws -> (app: String, root: UINode) { (base.appName, window) }
+    func bringToFront(_ app: String) async -> Bool { await base.bringToFront(app) }
+    func frontApp() async -> String? { await base.frontApp() }
+    func focused(_ target: String) async -> UINode? { await base.focused(target) }
+    func key(_ combo: String) async throws { try await base.key(combo) }
+    func type(_ text: String) async throws { try await base.type(text) }
+    func scroll(_ direction: String, amount: Int, in frame: CGRect?) async throws { try await base.scroll(direction, amount: amount, in: frame) }
+    func click(at point: CGPoint) async throws { try await base.click(at: point) }
+    func findTextOnScreen(_ words: String, app: String) async throws -> (point: CGPoint, text: String)? { try await base.findTextOnScreen(words, app: app) }
+}
