@@ -154,6 +154,9 @@ final class AppModel: ObservableObject {
     private var runCheck: (@Sendable (String) async -> JobRunner.Report)?
     private var watch: AnyCancellable?
     private var newWords: AnyCancellable?
+    /// The words of the request being answered, typed or said, and whether they asked for a drawing.
+    private var requestWords = ""
+    private var drawAsked = false
     private var boardAway: Task<Void, Never>?
     let configURL = AssistantConfig.defaultURL
 
@@ -207,6 +210,8 @@ final class AppModel: ObservableObject {
         hotkey?.start()
         touch.start()
         brain.setIntercept { [weak self, connections, brain] words in
+            // Draw only when the owner's own words ask to see it (owner, 2026-12-15).
+            await MainActor.run { self?.drawAsked = DrawAsk.allowed(words, drewBefore: self?.drawAsked ?? false); self?.requestWords = words }
             await self?.ring.hide()
             await self?.cards.hide()
             // The owner's words decide which connected service's actions the model may see for this request.
@@ -1244,7 +1249,8 @@ final class AppModel: ObservableObject {
             guard let self else { return .cancelled }
             return await self.askTyped(q)
         }), MacTools.scheduledMessages($0)] } ?? [])
-        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring), CardTool.make(cards), DrawTool.make(board, isQuick: { [weak self] in await MainActor.run { QuickAsk.isQuick(self?.coordinator.heard ?? "") } })]
+        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring), CardTool.make(cards), DrawTool.make(board, asked: { [weak self] in await MainActor.run { self?.drawAsked ?? false } },
+                                                                                                   isQuick: { [weak self] in await MainActor.run { QuickAsk.isQuick(self?.requestWords ?? "") } })]
         sender = base.first { $0.name == "send_message" }
         let mine = tools + (agents.map { [AgentTool.make($0)] } ?? []) + (phone?.callTool().map { [$0] } ?? [])
         // Connected services join only the owner's own conversation: never jobs, agents or helpers.
