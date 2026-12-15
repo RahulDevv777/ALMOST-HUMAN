@@ -18,6 +18,7 @@ public enum AgentWorker {
         var l = LoopLimits()
         l.maxSteps = 30; l.maxToolCalls = 50; l.turnBudget = .seconds(1200); l.stepTimeout = .seconds(45)
         l.answerTimeCounts = false
+        l.hedgeAfter = nil   // nobody is waiting: never spend a second request on it
         return l
     }
 

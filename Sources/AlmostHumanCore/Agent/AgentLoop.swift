@@ -100,7 +100,6 @@ public struct AgentLoop: Sendable {
         // A brain passed over for being slow gets one more go, with the full wait, before she gives up (2026-12-16:
         // the main brain was skipped after 4 s, the backup's connection died, and the request ended).
         var wentBack = false
-        var backupFailed = false
         var stepNo = 0
         let clock = ContinuousClock(), started = clock.now
         let declarations = registry.declarations.map(Self.withReport)
@@ -115,7 +114,6 @@ public struct AgentLoop: Sendable {
 
         for _ in 0..<limits.maxSteps {
             stepNo += 1
-            backupFailed = false
             let waitedFrom = clock.now
             await beforeStep()
             waited += clock.now - waitedFrom
@@ -150,9 +148,20 @@ public struct AgentLoop: Sendable {
                                                                                          tools: declarations, reasoning: effort),
                                           onText: { onEvent(.text($0)) })
                             racers.append(b)
+                            try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("\(a.ref.provider) slow to start, asked \(b.ref.provider) as well")])))
                             winner = await withTaskCancellationHandler { await Racer.first(a, b, giveUpAfter: limit) } onCancel: { a.cancel(); b.cancel() }
                             let loser = winner === a ? b : a
                             loser.cancel()
+                            if winner === a, !a.started, b.isOver, !Task.isCancelled {
+                                // The backup failed before the first brain said a word: the first brain's request may be
+                                // stuck (2026-12-16, a stale connection), so it is asked afresh at once, with the full wait.
+                                a.cancel()
+                                wentBack = true
+                                let note = "\(b.ref.provider) didn't answer, so back to \(a.ref.provider) for a fresh try."
+                                onEvent(.notice(note))
+                                try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
+                                continue
+                            }
                             if winner === b {
                                 try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(a.ref.description),
                                     "first_seconds": .number(Self.stepSeconds(ContinuousClock.now - a.began)), "total_seconds": .number(Self.stepSeconds(ContinuousClock.now - a.began)),
@@ -160,11 +169,10 @@ public struct AgentLoop: Sendable {
                                 if !a.started { await router.coolDown(a.ref, seconds: 10) }
                                 i = candidates.firstIndex(of: b.ref)!
                                 switchedAt = stepNo
-                                let note = "\(a.ref.provider) was slow, so \(b.ref.provider) answered this one."
+                                let note = b.started ? "\(a.ref.provider) was slow, so \(b.ref.provider) started first and took this one."
+                                    : "Neither \(a.ref.provider) nor \(b.ref.provider) said anything in time."
                                 onEvent(.notice(note))
                                 try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
-                            } else if b.isOver, !b.started {
-                                backupFailed = true   // the backup has had its go this step: the first brain keeps the full wait
                             }
                         }
                     }
@@ -199,14 +207,6 @@ public struct AgentLoop: Sendable {
                     if pe?.isTransient == true { await router.coolDown(ref, seconds: seconds) }
                     if spoke { return failed("\(name) stopped mid-answer. Ask me again?") }
                     guard let pe, pe.isTransient else { return failed("\(name) couldn't answer: \(error)") }
-                    if backupFailed, !wentBack {
-                        // The backup already failed in this step's race: the first brain gets one fresh go, with the full wait.
-                        wentBack = true
-                        let note = "\(name) didn't answer, so back to \(name) for one more try."
-                        onEvent(.notice(note))
-                        try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
-                        continue
-                    }
                     if !wentBack, let next = candidates.dropFirst(i + 1).first(where: { client($0) != nil }) {
                         i = candidates.firstIndex(of: next)!
                         switchedAt = stepNo
@@ -702,8 +702,8 @@ final class Racer: @unchecked Sendable {
                 switch e {
                 case .text(let t):
                     got.add(text: t)
-                    let now: Bool = self.lock.withLock { if self.live { return true }; self.held.append(t); return false }
-                    if now { onText(t) }
+                    // Under the lock, so a word sent live never overtakes words held back before it.
+                    self.lock.withLock { if self.live { onText(t) } else { self.held.append(t) } }
                 case .toolCall(let c): got.add(call: c)
                 case .usage(let i, let o): got.usage = (i, o)
                 case .finished(let reason): NSLog("[almost-human] model %@ finished: %@", ref.description, reason)
@@ -719,8 +719,11 @@ final class Racer: @unchecked Sendable {
 
     /// Its words go to the owner from now on, starting with any it already wrote.
     func goLive() {
-        let earlier: [String] = lock.withLock { live = true; defer { held = [] }; return held }
-        for t in earlier { onText(t) }
+        lock.withLock {
+            for t in held { onText(t) }
+            held = []
+            live = true
+        }
     }
 
     func waitForStart(upTo: Duration) async {

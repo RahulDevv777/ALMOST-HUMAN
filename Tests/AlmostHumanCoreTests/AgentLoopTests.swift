@@ -720,3 +720,40 @@ private func race(_ first: LateModel, _ second: LateModel, hedge: Duration = .mi
 @Test func theSecondBrainIsAskedAfterASecondAndAHalf() {
     #expect(LoopLimits().hedgeAfter == .milliseconds(1500))
 }
+
+/// Starts after a pause, then streams several words.
+final class LateWordsModel: ModelClient, @unchecked Sendable {
+    let providerID = "words"
+    let after: Duration, words: [String]
+    init(after: Duration, words: [String]) { self.after = after; self.words = words }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        let (after, words) = (after, words)
+        return AsyncThrowingStream { c in
+            let t = Task {
+                try? await Task.sleep(for: after)
+                for w in words where !Task.isCancelled { c.yield(.text(w)); try? await Task.sleep(for: .milliseconds(5)) }
+                c.finish()
+            }
+            c.onTermination = { _ in t.cancel() }
+        }
+    }
+}
+
+// Review, 2026-12-16: the words a brain wrote while it raced must be said before the ones after, never jumbled.
+@Test func theWinnersWordsAreSaidInOrder() async {
+    let backup = ModelRef("fake:b")!
+    let words = (1...40).map { "w\($0) " }
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(10); limits.hedgeAfter = .milliseconds(100)
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref, fallbacks: [backup])),
+                      client: { $0 == backup ? LateWordsModel(after: .milliseconds(50), words: words) as ModelClient : SilentModel() },
+                      registry: ToolRegistry([]), gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let events = Box<[TurnEvent]>([])
+    _ = await run(l, events: events)
+    let said = events.get().compactMap { if case .text(let t) = $0 { t } else { nil } }
+    #expect(said == words)
+}
+
+@Test func backgroundJobsNeverAskASecondBrain() {
+    #expect(JobRunner.limits(budget: .seconds(280)).hedgeAfter == nil)
+    #expect(AgentWorker.limits.hedgeAfter == nil)
+}

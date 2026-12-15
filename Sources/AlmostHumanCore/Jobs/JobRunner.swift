@@ -49,12 +49,18 @@ public enum JobRunner {
         }
     }
 
+    static func limits(budget: Duration?) -> LoopLimits {
+        var limits = LoopLimits()
+        limits.hedgeAfter = nil   // nobody is waiting: never spend a second request on it
+        if let budget { limits.turnBudget = budget }
+        return limits
+    }
+
     public static func run(_ what: String, router: Router, client: @escaping @Sendable (ModelRef) -> ModelClient?, tools: [ToolSpec],
                            settings: SafetySettings, system: String, facts: [String] = [], log: ActivityLog?, now: Date = Date(), timeZone: TimeZone = .current,
                            budget: Duration? = nil) async -> Report {
         // Nobody is waiting on a background job: a slow free model may take its time.
-        var limits = LoopLimits()
-        if let budget { limits.turnBudget = budget }
+        let limits = Self.limits(budget: budget)
         let loop = AgentLoop(router: router, client: client, registry: ToolRegistry(restrict(tools, seen: Flag())),
                              gate: { SafetyGate(settings: settings) }, confirmer: NoOne(), log: log, limits: limits)
         let state = StateBlock.render(now: now, timeZone: timeZone, frontApp: nil, actionsEnabled: settings.actionsEnabled, extra: facts)
