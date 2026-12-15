@@ -40,6 +40,10 @@ public struct LoopLimits: Sendable {
     /// the free cloud ones sometimes sit silent for 20 s when busy (2026-12-15). 4 s since 2026-12-16 (owner's OK): the
     /// main brain sat silent 6 to 9 s five times in a quarter of an hour while the second one starts in about 1 s.
     public var firstWordTimeout: Duration = .seconds(4)
+    /// A brain that has said nothing after this long gets company: the next brain is asked as well and whichever
+    /// starts first answers; the other is stopped (owner's OK, 2026-12-16). Costs a second request only on slow
+    /// moments. Nil goes back to passing a silent brain over after `firstWordTimeout`.
+    public var hedgeAfter: Duration? = .milliseconds(1500)
     /// The longest one request may take before Almost Human stops and tells the owner where she got to.
     public var turnBudget: Duration = .seconds(90)
     /// Steps in a row where everything failed before Almost Human stops and says what's in the way.
@@ -96,6 +100,7 @@ public struct AgentLoop: Sendable {
         // A brain passed over for being slow gets one more go, with the full wait, before she gives up (2026-12-16:
         // the main brain was skipped after 4 s, the backup's connection died, and the request ended).
         var wentBack = false
+        var backupFailed = false
         var stepNo = 0
         let clock = ContinuousClock(), started = clock.now
         let declarations = registry.declarations.map(Self.withReport)
@@ -110,6 +115,7 @@ public struct AgentLoop: Sendable {
 
         for _ in 0..<limits.maxSteps {
             stepNo += 1
+            backupFailed = false
             let waitedFrom = clock.now
             await beforeStep()
             waited += clock.now - waitedFrom
@@ -122,55 +128,70 @@ public struct AgentLoop: Sendable {
                 guard let model = client(ref) else { i += 1; continue }
                 let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: declarations,
                                            reasoning: effort)
-                let got = StepSoFar()
-                let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
                 let hasBackup = candidates.dropFirst(i + 1).contains { client($0) != nil }
-                let early: Duration? = hasBackup && !wentBack ? min(limits.firstWordTimeout, limit) : nil
+                // A brain silent after `hedgeAfter` gets company: the next one is asked too, and whichever starts first
+                // answers (owner's OK, 2026-12-16: a silent first brain cost 4 s seven times in ten requests).
+                let hedgeTo: ModelRef? = hasBackup && !wentBack && limits.hedgeAfter != nil
+                    ? candidates.dropFirst(i + 1).first(where: { client($0) != nil }) : nil
+                let early: Duration? = hasBackup && !wentBack && hedgeTo == nil ? min(limits.firstWordTimeout, limit) : nil
+                var current = ref
+                var got = StepSoFar()
+                var stepStart = ContinuousClock.now
+                var racers: [Racer] = []
                 do {
-                    // A model that goes quiet must not keep Almost Human "thinking" forever.
-                    let finished = try await withThrowingTaskGroup(of: Bool.self) { g in
-                        g.addTask {
-                            for try await e in model.stream(request) {
-                                switch e {
-                                case .text(let t): got.add(text: t); onEvent(.text(t))
-                                case .toolCall(let c): got.add(call: c)
-                                case .usage(let i, let o): got.usage = (i, o)
-                                case .finished(let reason): NSLog("[almost-human] model %@ finished: %@", ref.description, reason)
-                                case .working: got.touch()
-                                }
+                    let a = Racer(ref: ref, model: model, request: request, onText: { onEvent(.text($0)) })
+                    racers = [a]
+                    var winner = a
+                    if let hedgeTo, let hedge = limits.hedgeAfter, let other = client(hedgeTo) {
+                        await withTaskCancellationHandler { await a.waitForStart(upTo: hedge) } onCancel: { a.cancel() }
+                        if !a.started && !a.isOver && !Task.isCancelled {
+                            let b = Racer(ref: hedgeTo, model: other, request: ModelRequest(model: hedgeTo.model, system: system, messages: history + new,
+                                                                                         tools: declarations, reasoning: effort),
+                                          onText: { onEvent(.text($0)) })
+                            racers.append(b)
+                            winner = await withTaskCancellationHandler { await Racer.first(a, b, giveUpAfter: limit) } onCancel: { a.cancel(); b.cancel() }
+                            let loser = winner === a ? b : a
+                            loser.cancel()
+                            if winner === b {
+                                try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(a.ref.description),
+                                    "first_seconds": .number(Self.stepSeconds(ContinuousClock.now - a.began)), "total_seconds": .number(Self.stepSeconds(ContinuousClock.now - a.began)),
+                                    "words_in": .number(0), "words_out": .number(0)])))
+                                if !a.started { await router.coolDown(a.ref, seconds: 10) }
+                                i = candidates.firstIndex(of: b.ref)!
+                                switchedAt = stepNo
+                                let note = "\(a.ref.provider) was slow, so \(b.ref.provider) answered this one."
+                                onEvent(.notice(note))
+                                try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
+                            } else if b.isOver, !b.started {
+                                backupFailed = true   // the backup has had its go this step: the first brain keeps the full wait
                             }
-                            return true
                         }
-                        g.addTask {
-                            // Times out on silence since the last thing the model sent (review I6), with an
-                            // overall cap so a model that dribbles forever still ends.
-                            let started = ContinuousClock.now
-                            while true {
-                                try await Task.sleep(for: min(limit / 4, .milliseconds(500)))
-                                if let early, got.firstSignal == nil, ContinuousClock.now - started > early { return false }
-                                if ContinuousClock.now - got.lastActivity > limit { return false }
-                                if ContinuousClock.now - started > max(limit * 6, .seconds(120)) { return false }
-                            }
-                        }
-                        let r = try await g.next() ?? false
-                        g.cancelAll()
-                        return r
                     }
+                    current = winner.ref
+                    got = winner.got
+                    stepStart = winner.began
+                    winner.goLive()
+                    // A model that goes quiet must not keep Almost Human "thinking" forever.
+                    let finished = try await withTaskCancellationHandler {
+                        try await winner.finish(silence: limit, early: winner === a ? early : nil)
+                    } onCancel: { winner.cancel() }
                     (text, calls) = (got.text, got.calls)
                     // How long this model took to start and to finish (no words): to tell a slow provider from a slow Mac.
                     let took = ContinuousClock.now - stepStart, firstIn = got.firstSignal.map { $0 - stepStart }
-                    try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(ref.description),
+                    try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("brain step"), "model": .string(current.description),
                         "first_seconds": .number(Self.stepSeconds(firstIn ?? took)), "total_seconds": .number(Self.stepSeconds(took)),
                         "words_in": .number(Double(got.usage?.input ?? 0)), "words_out": .number(Double(got.usage?.output ?? 0))])))
                     if !finished {
-                        NSLog("[almost-human] model %@ timed out", ref.description)
+                        NSLog("[almost-human] model %@ timed out", current.description)
                         throw ProviderError.network("No answer in time.")
                     }
                     break
                 } catch {
+                    for r in racers { r.cancel() }
                     let spoke = got.spoke
                     if error is CancellationError || Task.isCancelled { return stopped("Stopped.") }
+                    let ref = current
                     let name = ref.provider
                     let pe = error as? ProviderError
                     var seconds = 10.0
@@ -178,6 +199,14 @@ public struct AgentLoop: Sendable {
                     if pe?.isTransient == true { await router.coolDown(ref, seconds: seconds) }
                     if spoke { return failed("\(name) stopped mid-answer. Ask me again?") }
                     guard let pe, pe.isTransient else { return failed("\(name) couldn't answer: \(error)") }
+                    if backupFailed, !wentBack {
+                        // The backup already failed in this step's race: the first brain gets one fresh go, with the full wait.
+                        wentBack = true
+                        let note = "\(name) didn't answer, so back to \(name) for one more try."
+                        onEvent(.notice(note))
+                        try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
+                        continue
+                    }
                     if !wentBack, let next = candidates.dropFirst(i + 1).first(where: { client($0) != nil }) {
                         i = candidates.firstIndex(of: next)!
                         switchedAt = stepNo
@@ -650,5 +679,92 @@ extension AgentLoop {
             if !n.isEmpty, !names.contains(n) { names.append(n) }
         }
         return names.isEmpty ? "" : " Done so far: \(names.joined(separator: ", "))."
+    }
+}
+
+/// One brain's answer to one step, read in the background. Its words reach the owner only once it is the one chosen,
+/// so two brains asked at once never both speak.
+final class Racer: @unchecked Sendable {
+    let ref: ModelRef
+    let got = StepSoFar()
+    let began = ContinuousClock.now
+    private let lock = NSLock()
+    private var live = false, held: [String] = [], over = false
+    private let onText: @Sendable (String) -> Void
+    private var task: Task<Void, Error>!
+
+    init(ref: ModelRef, model: ModelClient, request: ModelRequest, onText: @escaping @Sendable (String) -> Void) {
+        self.ref = ref
+        self.onText = onText
+        task = Task { [got] in
+            defer { self.lock.withLock { self.over = true } }
+            for try await e in model.stream(request) {
+                switch e {
+                case .text(let t):
+                    got.add(text: t)
+                    let now: Bool = self.lock.withLock { if self.live { return true }; self.held.append(t); return false }
+                    if now { onText(t) }
+                case .toolCall(let c): got.add(call: c)
+                case .usage(let i, let o): got.usage = (i, o)
+                case .finished(let reason): NSLog("[almost-human] model %@ finished: %@", ref.description, reason)
+                case .working: got.touch()
+                }
+            }
+        }
+    }
+
+    var started: Bool { got.firstSignal != nil }
+    var isOver: Bool { lock.withLock { over } }
+    func cancel() { task.cancel() }
+
+    /// Its words go to the owner from now on, starting with any it already wrote.
+    func goLive() {
+        let earlier: [String] = lock.withLock { live = true; defer { held = [] }; return held }
+        for t in earlier { onText(t) }
+    }
+
+    func waitForStart(upTo: Duration) async {
+        let until = ContinuousClock.now + upTo
+        while !started && !isOver && ContinuousClock.now < until && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// The one to go on with: the first to start answering. One that fails leaves the other; when neither starts within
+    /// `giveUpAfter`, the second, whose silence then ends the step as before.
+    static func first(_ a: Racer, _ b: Racer, giveUpAfter: Duration) async -> Racer {
+        while !Task.isCancelled {
+            if a.started { return a }
+            if b.started { return b }
+            if a.isOver && b.isOver { return b }
+            if a.isOver { return b }
+            if b.isOver { return a }
+            if ContinuousClock.now - b.began > giveUpAfter { return b }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return a
+    }
+
+    /// True when it finished; false when it went silent for `silence` (or said nothing for `early`).
+    func finish(silence: Duration, early: Duration?) async throws -> Bool {
+        let r = try await withThrowingTaskGroup(of: Bool.self) { g in
+            g.addTask { try await self.task.value; return true }
+            g.addTask {
+                // Times out on silence since the last thing the model sent (review I6), with an overall cap so a model
+                // that dribbles forever still ends.
+                while true {
+                    try await Task.sleep(for: min(silence / 4, .milliseconds(500)))
+                    if let early, self.got.firstSignal == nil, ContinuousClock.now - self.began > early { return false }
+                    if ContinuousClock.now - self.got.lastActivity > silence { return false }
+                    if ContinuousClock.now - self.began > max(silence * 6, .seconds(120)) { return false }
+                }
+            }
+            let r = try await g.next() ?? false
+            // Stop the stream itself first: waiting on its value isn't ended by cancelling the group.
+            if !r { self.cancel() }
+            g.cancelAll()
+            return r
+        }
+        return r
     }
 }

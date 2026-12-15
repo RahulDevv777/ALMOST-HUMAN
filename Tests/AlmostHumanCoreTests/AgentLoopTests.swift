@@ -661,3 +661,62 @@ final class SlowThenAnswersModel: ModelClient, @unchecked Sendable {
     if case .failed = out.status {} else { Issue.record("expected failed, got \(out.status)") }
     #expect(a.requests.count == 2 && b.requests.count == 1)   // one more go for the first, never a loop
 }
+
+/// Starts answering after a pause.
+final class LateModel: ModelClient, @unchecked Sendable {
+    let providerID = "late"
+    let after: Duration, words: String
+    private let lock = NSLock(); private var n = 0
+    var calls: Int { lock.withLock { n } }
+    init(after: Duration, words: String) { self.after = after; self.words = words }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        lock.withLock { n += 1 }
+        let (after, words) = (after, words)
+        return AsyncThrowingStream { c in
+            let t = Task { try? await Task.sleep(for: after); if !Task.isCancelled { c.yield(.text(words)) }; c.finish() }
+            c.onTermination = { _ in t.cancel() }
+        }
+    }
+}
+
+private func race(_ first: LateModel, _ second: LateModel, hedge: Duration = .milliseconds(300), events: Box<[TurnEvent]> = Box([])) async -> (TurnOutcome, Duration) {
+    let backup = ModelRef("fake:b")!
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(10); limits.hedgeAfter = hedge
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref, fallbacks: [backup])),
+                      client: { $0 == backup ? second as ModelClient : first }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let clock = ContinuousClock(), start = clock.now
+    let out = await run(l, events: events)
+    return (out, clock.now - start)
+}
+
+// Owner's OK, 2026-12-16: a silent first brain cost 4 s seven times in ten requests. Now the second is asked too after a
+// short silence, and whichever starts first answers; only that one's words are said.
+@Test func aQuickFirstBrainIsNeverJoined() async {
+    // A wide margin: under the full test run a short sleep can take most of a second.
+    let a = LateModel(after: .milliseconds(10), words: "First"), b = LateModel(after: .milliseconds(10), words: "Second")
+    let (out, _) = await race(a, b, hedge: .seconds(4))
+    #expect(out.finalText == "First" && b.calls == 0)
+}
+
+@Test func aSilentFirstBrainIsJoinedAndTheQuickerOneAnswers() async {
+    let a = LateModel(after: .seconds(5), words: "First"), b = LateModel(after: .milliseconds(200), words: "Second")
+    let events = Box<[TurnEvent]>([])
+    let (out, took) = await race(a, b, events: events)
+    #expect(out.finalText == "Second" && a.calls == 1 && b.calls == 1)
+    #expect(took < .seconds(4))
+    #expect(!events.get().contains(.text("First")))   // the slower one never speaks
+}
+
+@Test func whenTheFirstBrainWakesFirstItKeepsTheStep() async {
+    let a = LateModel(after: .milliseconds(500), words: "First"), b = LateModel(after: .seconds(5), words: "Second")
+    let events = Box<[TurnEvent]>([])
+    let (out, took) = await race(a, b, events: events)
+    #expect(out.finalText == "First" && b.calls == 1)
+    #expect(took < .seconds(4))
+    #expect(!events.get().contains(.text("Second")))
+}
+
+@Test func theSecondBrainIsAskedAfterASecondAndAHalf() {
+    #expect(LoopLimits().hedgeAfter == .milliseconds(1500))
+}

@@ -25,20 +25,31 @@ public enum RingPlace {
 
 /// Almost Human's `point` tool: rings one control on the real screen. It only looks and draws.
 public enum PointTool {
-    public static func make(driver: AppDriver, ring: RingShower) -> ToolSpec {
-        ToolSpec(
+    public static func make(driver: AppDriver, ring: RingShower, edges: ScreenEdges? = nil) -> ToolSpec {
+        /// A menu-bar or Dock icon, outside every app window (2026-12-16: the Wi-Fi icon couldn't be pointed at).
+        @Sendable func onEdge(_ words: String) async -> ToolResult? {
+            guard let edges, let item = EdgeMatch.best(words, in: await edges.items()) else { return nil }
+            guard await ring.show(item.frame, over: item.place) else {
+                return .failed("That icon is off screen or hidden, so I drew nothing. Tell the owner; don't click or move anything.")
+            }
+            return .ok("I've drawn a ring round the \(item.text) icon in the \(item.place). Say in one line what it is.")
+        }
+        return ToolSpec(
             declaration: ToolDeclaration(
                 name: "point",
-                description: "Show the owner where one button, link, field or menu is, by drawing a ring round it on their screen. Use it when they ask where something is or to be shown how to do something. It never clicks. If it can't, say so; don't guess a place.",
+                description: "Show the owner where one button, link, field, menu or icon is, by drawing a ring round it on their screen. Use it when they ask where something is or to be shown how to do something: don't just describe where it is. It also finds menu-bar icons (Wi-Fi, battery, sound, Bluetooth, the clock) and Dock icons: target \"menu bar\" or \"Dock\". It never clicks. If it can't, say so; don't guess a place.",
                 parameters: .object([
                     "text": .string("the visible words on the control"),
-                    "target": .string("front (default) or the name of the app in front"),
+                    "target": .string("front (default), the name of the app in front, \"menu bar\" or \"Dock\""),
                     "beside": .string("words on another control close to the right one, when several are alike"),
                 ], required: ["text"])),
             timeout: .seconds(20),
             classify: { a in HandsTools.isHandsOff(a["target"]?.stringValue) ? .blocked(HandsTools.offReason) : .observe },
             run: { a, _ in
                 let words = a["text"]?.stringValue ?? ""
+                if EdgeMatch.meansEdge(a["target"]?.stringValue) {
+                    return await onEdge(words) ?? .failed("I can't see an icon with those words in the menu bar or the Dock, so I drew nothing. Tell the owner; don't guess.")
+                }
                 let w = try await driver.window(a["target"]?.stringValue ?? "front")
                 if HandsTools.isHandsOff(w.app) { return .failed(HandsTools.offReason) }
                 guard AppName.key(await driver.frontApp()) == AppName.key(w.app) else {
@@ -49,6 +60,7 @@ public enum PointTool {
                 var seen: [CGRect] = []
                 tied = tied.filter { c in if seen.contains(c.frame!) { return false }; seen.append(c.frame!); return true }
                 guard var chosen = tied.first else {
+                    if let r = await onEdge(words) { return r }
                     return .failed("I can't see a button, link, field or menu with those words in that window, so I drew nothing. Tell the owner; don't click or open anything to look for it.")
                 }
                 if tied.count > 1 {

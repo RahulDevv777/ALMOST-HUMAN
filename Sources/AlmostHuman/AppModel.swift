@@ -1277,7 +1277,7 @@ final class AppModel: ObservableObject {
             guard let self else { return .cancelled }
             return await self.askTyped(q)
         }), MacTools.scheduledMessages($0)] } ?? [])
-        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring), CardTool.make(cards), DrawTool.make(board, asked: { [weak self] in await MainActor.run { self?.drawAsked ?? false } },
+        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring, edges: MacScreenEdges()), CardTool.make(cards), DrawTool.make(board, asked: { [weak self] in await MainActor.run { self?.drawAsked ?? false } },
                                                                                                    isQuick: { [weak self] in await MainActor.run { QuickAsk.isQuick(self?.requestWords ?? "") } })]
         sender = base.first { $0.name == "send_message" }
         let mine = tools + (agents.map { [AgentTool.make($0)] } ?? []) + (phone?.callTool().map { [$0] } ?? [])

@@ -5,7 +5,10 @@ import Foundation
 public enum DrawAsk {
     private static let asks = [
         #"\b(draw|drawing|draws|sketch|diagram|diagrams|illustrate|illustration|whiteboard|white board|visuali[sz]e|flowchart|flow chart|mind ?map)\b"#,
-        #"\bon (the|your|a) board\b"#,
+        // "on board", "on the board", "use the board", "with your board", "put it on a board", "board it" (2026-12-16: "on board"
+        // without "the" was refused).
+        #"\b(on|onto|in|use|using|with|via) (the |your |a |that |this )?(white ?)?board\b(?! (of|members?|meetings?|game|directors))"#,
+        #"\bboard (it|this|that)\b"#,
         #"\b(picture|image) (of|it|that|this)\b"#,
         #"\bshow (me|it|that|this) (a |the |as a |in a )?(picture|drawing|diagram|sketch)\b"#,
         #"\b(show|explain) (me |it |that |this )?visually\b"#,

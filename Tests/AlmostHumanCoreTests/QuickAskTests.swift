@@ -39,11 +39,15 @@ private actor CountingBoard: SketchShower {
 
 // Owner, 2026-12-15: a plain question opened the board. Words only, unless they ask to see it.
 @Test(arguments: ["What do you mean by inflation?", "Explain how a bus works", "How does the heart pump blood?", "Teach me Python basics",
-                  "Show me how to turn on dark mode", "Why is the sky blue?", "next"])
+                  "Show me how to turn on dark mode", "Why is the sky blue?", "next",
+                  "Who is on the board of Apple?", "What's the boarding time?"])
 func plainQuestionsAreNotDrawn(_ s: String) { #expect(!DrawAsk.allowed(s, drewBefore: false)) }
 
 @Test(arguments: ["Draw how a bus works", "Can you sketch the water cycle?", "Show me a diagram of the heart", "Explain it on the board",
-                  "Give me a picture of how rain forms", "Explain it visually", "make a flowchart of my morning"])
+                  "Give me a picture of how rain forms", "Explain it visually", "make a flowchart of my morning",
+                  // 2026-12-16: every way of asking for the board, not only "on the board".
+                  "Explain how rain forms on board", "Use the board to explain photosynthesis", "explain it with your board",
+                  "show it on a whiteboard", "teach me fractions using the board", "board it"])
 func askingToSeeItDraws(_ s: String) { #expect(DrawAsk.allowed(s, drewBefore: false)) }
 
 @Test func carryingOnADrawnLessonKeepsDrawingButANewQuestionDoesNot() {

@@ -106,3 +106,41 @@ private let attach = CGRect(x: 200, y: 200, width: 60, height: 24)
     let plan = HelperPlan(task: "tidy", apps: ["Mail"], words: "take over and tidy Mail")
     #expect(Helper.tools(for: plan, all: [tool], driver: FakeDriver([FakeNode("AXWindow")])).isEmpty)
 }
+
+private struct Edges: ScreenEdges {
+    let list: [EdgeItem]
+    func items() async -> [EdgeItem] { list }
+}
+private let wifi = EdgeItem(place: "menu bar", text: "Wi-Fi", frame: CGRect(x: 1200, y: 0, width: 30, height: 24))
+private let edges = Edges(list: [EdgeItem(place: "menu bar", text: "Battery", frame: CGRect(x: 1240, y: 0, width: 30, height: 24)), wifi,
+                                 EdgeItem(place: "Dock", text: "Safari", frame: CGRect(x: 600, y: 860, width: 60, height: 60))])
+
+private func pointEdge(_ json: String, front: FakeNode = window([node("AXButton", "Send", at: attach)])) async throws -> (ToolResult, Rings) {
+    let rings = Rings()
+    let tool = PointTool.make(driver: FakeDriver([front]), ring: rings, edges: edges)
+    return (try await tool.run(try JSONValue(parsing: json), ToolContext(turn: 1, callID: "a")), rings)
+}
+
+// 2026-12-16: "where's the Wi-Fi icon?" drew nothing: pointing only searched the app in front.
+@Test(arguments: [#"{"text":"Wi-Fi","target":"screen"}"#, #"{"text":"wifi icon","target":"menu bar"}"#, #"{"text":"WiFi"}"#,
+                  #"{"text":"Wi\u2011Fi","target":"front"}"#])
+func aMenuBarIconIsRinged(_ json: String) async throws {
+    let (r, rings) = try await pointEdge(json)
+    #expect(r.status == .ok && r.text.contains("menu bar") && rings.shown == [wifi.frame])
+}
+
+@Test func aDockIconIsRinged() async throws {
+    let (r, rings) = try await pointEdge(#"{"text":"Safari","target":"Dock"}"#)
+    #expect(r.status == .ok && r.text.contains("Dock") && rings.shown.count == 1)
+}
+
+@Test func theAppInFrontStillComesFirst() async throws {
+    let (r, rings) = try await pointEdge(#"{"text":"Send"}"#)
+    #expect(r.status == .ok && rings.shown == [attach])
+}
+
+@Test func nothingThatFitsDrawsNothing() async throws {
+    let (r, rings) = try await pointEdge(#"{"text":"Printer","target":"menu bar"}"#)
+    if case .failed = r.status {} else { Issue.record("expected failed") }
+    #expect(rings.shown.isEmpty)
+}
