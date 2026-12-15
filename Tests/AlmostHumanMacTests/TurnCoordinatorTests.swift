@@ -200,3 +200,52 @@ private func waitUntil(_ seconds: Double = 10, _ cond: () -> Bool) async {   // 
     await waitUntil { out.played.count == 1 }
     #expect(out.played == ["It's ten."])
 }
+
+// MARK: M1 and M2 (owner's OK, 2026-12-15)
+
+@MainActor @Test func wordsThatStopMidThoughtWaitForTheRest() async {
+    let brain = FakeBrain(events: [.text("Done.")])
+    let (c, mic, tr, _) = make(utterances: 1, transcripts: ["Add a reminder saying that", "Add a reminder saying that buy milk"], brain: brain)
+    c.moreTime = 0.5
+    c.summon()
+    await waitUntil { !brain.asked.isEmpty }
+    // Nothing more was said: after the short wait she acts on what she has, once.
+    #expect(brain.asked == ["Add a reminder saying that"])
+    #expect(await tr.calls == 1)
+    #expect(mic.starts >= 1)
+}
+
+@MainActor @Test func aFinishedRequestIsNotHeldBack() async {
+    let brain = FakeBrain(events: [.text("Hi!")])
+    let (c, _, _, out) = make(utterances: 1, transcripts: ["Open Notes."], brain: brain)
+    c.moreTime = 30
+    c.summon()
+    await waitUntil(5) { out.played == ["Hi!"] }
+    #expect(brain.asked == ["Open Notes."])
+}
+
+@MainActor @Test func threeOtherVoicesInARowAndSheRests() async {
+    let (c, mic, _, _) = make(utterances: 5, transcripts: ["a", "b", "c", "d", "e"], brain: FakeBrain(events: []))
+    c.voiceGate = { _ in false }
+    c.restAfter = { 600 }
+    c.summon()
+    await waitUntil { c.state == .hidden }
+    #expect(c.state == .hidden)
+    #expect(mic.starts == 3)
+}
+
+@MainActor @Test func withNoWakeWordOtherVoicesDontCloseHerEars() async {
+    let (c, mic, _, _) = make(utterances: 5, transcripts: ["a", "b", "c", "d", "e"], brain: FakeBrain(events: []))
+    c.voiceGate = { _ in false }
+    c.summon()
+    await waitUntil { mic.starts >= 5 }
+    #expect(c.state == .listening)
+}
+
+@MainActor @Test func nothingSaidForAWhileAndSheRests() async {
+    let (c, _, _, _) = make(utterances: 0, transcripts: [], brain: FakeBrain(events: []))
+    c.restAfter = { 0.3 }
+    c.summon()
+    await waitUntil { c.state == .hidden }
+    #expect(c.state == .hidden)
+}

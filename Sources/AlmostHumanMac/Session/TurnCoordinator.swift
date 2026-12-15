@@ -26,6 +26,17 @@ private final class EarFeed: @unchecked Sendable {
     func send(_ chunk: [Float]) { _ = lock.withLock { to?.yield(chunk) } }
 }
 
+/// The words of what was said before a pause, written down while she keeps listening (M1).
+final class FirstWords: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    private var value: (text: String, isOwner: Bool)??
+    var task: Task<(text: String, isOwner: Bool)?, Never>?
+    /// nil while still being written down; .some(nil) when it failed.
+    var result: (text: String, isOwner: Bool)?? { lock.withLock { done ? value : nil } }
+    func set(_ r: (text: String, isOwner: Bool)?) { lock.withLock { value = .some(r); done = true } }
+}
+
 /// Ties ears, brain and voice together: listen, think, speak, listen again, and stop the moment the
 /// owner says so. The ordinary mic is never on while Almost Human is speaking; only the echo-cancelled `ear` is, so the owner
 /// can cut in without her hearing herself.
@@ -114,6 +125,7 @@ public final class TurnCoordinator: ObservableObject {
         session += 1
         heard = ""; reply = ""; chips = []
         afterSilence = nil
+        lastTalk = Date(); othersInARow = 0
         startListening()
     }
 
@@ -242,17 +254,52 @@ public final class TurnCoordinator: ObservableObject {
             return
         }
         micTask = Task { [weak self] in
+            // M1 (owner's OK, 2026-12-15): after a pause her ears stay open while the words are written down. If the
+            // owner carries on, or the words so far stop mid-thought, all of it is one request; nothing said in
+            // between is lost because the mic never closed.
+            var first: (samples: [Float], words: FirstWords)?
+            var resumed = false
             for await chunk in stream {
                 guard let self, s == self.session, self.micOn else { return }
                 self.level = SilenceDetector.rms(chunk)
                 samples += chunk
+                if let f = first {
+                    let event = detector.feed(chunk)
+                    if event == .speechStarted { resumed = true; self.hearing = true }
+                    if event == .utteranceEnded {
+                        self.stopMic()
+                        self.transcribe(samples, session: s)
+                        return
+                    }
+                    if resumed { continue }
+                    let waitedLong = samples.count - f.samples.count >= Int(self.moreTime * 16_000) || event == .gaveUp
+                    guard let got = f.words.result else {
+                        if waitedLong { self.stopMic(); self.finish(f.words, session: s); return }
+                        continue
+                    }
+                    if got == nil || waitedLong || !Unfinished.looks(got!.text) {
+                        self.stopMic()
+                        self.finish(f.words, session: s)
+                        return
+                    }
+                    continue
+                }
                 switch detector.feed(chunk) {
                 case .speechStarted?:
                     self.hearing = true
                 case .utteranceEnded?:
-                    self.stopMic()
-                    self.transcribe(samples, session: s)
-                    return
+                    let words = FirstWords()
+                    let part = samples, transcriber = self.transcriber, gate = self.voiceGate
+                    words.task = Task {
+                        async let mine = gate?(part) ?? true
+                        let text = try? await transcriber.transcribe(part)
+                        let isOwner = await mine
+                        let r = text.map { (text: $0, isOwner: isOwner) }
+                        words.set(r)
+                        return r
+                    }
+                    first = (part, words)
+                    detector = self.makeDetector()
                 case .gaveUp?:
                     // Nothing said for a while: keep listening until Right Shift turns her off.
                     self.goOnListening()
@@ -268,7 +315,13 @@ public final class TurnCoordinator: ObservableObject {
         switch afterSilence {
         case .hidden?: dismiss()
         case .idle?: afterSilence = nil; rest()
-        default: startListening()
+        default:
+            if let quietFor = restAfter?(), Date().timeIntervalSince(lastTalk) > quietFor {
+                NSLog("[almost-human] nothing said for a while: resting")
+                dismiss()
+                return
+            }
+            startListening()
         }
     }
 
@@ -285,6 +338,40 @@ public final class TurnCoordinator: ObservableObject {
         level = 0
     }
 
+    /// How long she waits for more after words that stop mid-thought (M1).
+    public var moreTime: TimeInterval = 2
+
+    /// Acts on what was said before the pause, once its words are written down (M1).
+    private func finish(_ words: FirstWords, session s: Int) {
+        state = .thinking
+        current = Task { [weak self] in
+            let got = await words.task?.value ?? nil
+            guard let self, s == self.session, !Task.isCancelled else { return }
+            guard let got else { await self.say(failure: "I couldn't make that out."); return }
+            if !got.isOwner { self.turnedAway(); return }
+            self.handle(text: got.text)
+        }
+    }
+
+    // M2 (owner's OK, 2026-12-15): her ears don't stay open for good after she answers. When `restAfter` says how long,
+    // she closes them after that long with nothing from the owner, or after three voices in a row that aren't
+    // theirs, and goes back to waiting for her name or Right Shift. nil keeps her listening until Right Shift.
+    public var restAfter: (@MainActor () -> TimeInterval?)?
+    private var lastTalk = Date()
+    private var othersInARow = 0
+
+    private func turnedAway() {
+        heard = ""
+        othersInARow += 1
+        if restAfter?() != nil, othersInARow >= 3 {
+            othersInARow = 0
+            NSLog("[almost-human] only other voices: resting")
+            dismiss()
+            return
+        }
+        goOnListening()
+    }
+
     private func transcribe(_ samples: [Float], session s: Int) {
         state = .thinking
         let transcriber = self.transcriber
@@ -296,7 +383,7 @@ public final class TurnCoordinator: ObservableObject {
                 let text = try await transcriber.transcribe(samples)
                 let isOwner = await mine
                 guard let self, s == self.session, !Task.isCancelled else { return }
-                if !isOwner { self.heard = ""; self.goOnListening(); return }
+                if !isOwner { self.turnedAway(); return }
                 self.handle(text: text)
             } catch {
                 guard let self, s == self.session else { return }
@@ -318,6 +405,7 @@ public final class TurnCoordinator: ObservableObject {
             return
         }
         afterSilence = nil
+        lastTalk = Date(); othersInARow = 0
         heard = text; reply = ""; chips = []
         state = .thinking
         turnID += 1
@@ -355,6 +443,7 @@ public final class TurnCoordinator: ObservableObject {
     // MARK: being talked over
 
     private func carryOn(after cut: Interruption) async {
+        lastTalk = Date()
         guard cut != .carryOn else { return startListening() }
         let saying = await speech.saying
         let s = session

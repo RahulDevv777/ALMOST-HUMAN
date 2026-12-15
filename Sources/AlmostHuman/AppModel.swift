@@ -190,6 +190,9 @@ final class AppModel: ObservableObject {
         }
         if voicePrint != nil { Task { [voiceID] in try? await voiceID.prepare() } }
         coordinator.voiceGate = { [weak self] samples in await self?.isOwnerVoice(samples) ?? true }
+        // Her ears close after 30 s with nothing from the owner, or three other voices in a row, when she can still be
+        // woken by her name (owner's OK, 2026-12-15). Without the wake word she listens until Right Shift, as before.
+        coordinator.restAfter = { [weak self] in self?.config.voice.wakeWord == true ? 30 : nil }
         coordinator.mayInterrupt = { [weak self] in self?.config.voice.interrupt ?? false }
         voiceInUse = (config.voice.voice, config.voice.speed)
         agents = memory.map { BackgroundAgents(store: $0, home: NSHomeDirectory(), world: agentWorld()) }
