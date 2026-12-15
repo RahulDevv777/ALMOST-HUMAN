@@ -496,3 +496,13 @@ private func page(_ m: MemoryStore, _ words: String, kind: WatchKind = .web, url
     #expect(!WatchTiming.hold(ownerActive: true, heldFor: 600))   // ten minutes at most, then it is checked anyway
     #expect(!WatchTiming.hold(ownerActive: false, heldFor: 0))
 }
+
+// 2026-12-16: a page that read fine was searched for as well, every check, and the search failed almost every time.
+@Test func aPageWatchReadsThePageOnlyUntilItCantBeRead() {
+    let spec = { (name: String) in ToolSpec(declaration: ToolDeclaration(name: name, description: name, parameters: .object([:])),
+                                            timeout: .seconds(1), classify: { _ in .observe }, run: { _, _ in .ok("") }) }
+    let all = [spec("read_page"), spec("web_search"), spec("open")]
+    #expect(WatchLook.tools(all, fails: 0).map(\.declaration.name) == ["read_page", "open"])
+    #expect(WatchLook.tools(all, fails: 1).map(\.declaration.name) == ["read_page", "web_search", "open"])
+    #expect(!WatchLook.pageOnly.contains("search"))
+}

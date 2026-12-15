@@ -613,3 +613,51 @@ func anythingButAPlainSuccessGoesBackToTheBrain(_ kind: String) async {
     #expect(LoopLimits().firstWordTimeout == .seconds(4))
     #expect(LoopLimits().stepTimeout == .seconds(20))   // the last brain left still gets the full wait
 }
+
+/// Silent the first time it is asked, then answers.
+final class SlowThenAnswersModel: ModelClient, @unchecked Sendable {
+    let providerID = "slow"
+    private let lock = NSLock()
+    private var asked = 0
+    var calls: Int { lock.withLock { asked } }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        let n = lock.withLock { asked += 1; return asked }
+        return AsyncThrowingStream { c in
+            let t = Task {
+                if n == 1 { try? await Task.sleep(for: .seconds(3600)) } else { c.yield(.text("Here it is")) }
+                c.finish()
+            }
+            c.onTermination = { _ in t.cancel() }
+        }
+    }
+}
+
+// 2026-12-16: the main brain was passed over for being slow, the backup's connection died, and she gave up. Now the
+// slow one gets one more go, with the full wait, before she says anything failed.
+@Test func aBrainSkippedForSlownessGetsOneMoreGoWhenTheBackupFails() async {
+    let backup = ModelRef("fake:b")!
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(5); limits.firstWordTimeout = .milliseconds(200)
+    let slow = SlowThenAnswersModel()
+    let broken = ScriptedModel(steps: [[.failure(.network("timed out"))], [.failure(.network("timed out"))]])
+    let events = Box<[TurnEvent]>([])
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref, fallbacks: [backup])),
+                      client: { $0 == backup ? broken as ModelClient : slow }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let out = await run(l, events: events)
+    #expect(out.status == .completed && out.finalText == "Here it is")
+    #expect(slow.calls == 2 && broken.requests.count == 1)
+    #expect(events.get().contains { if case .notice(let n) = $0 { n.contains("back to") } else { false } })
+}
+
+@Test func whenEveryBrainIsDownSheStillStops() async {
+    let backup = ModelRef("fake:b")!
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(5); limits.firstWordTimeout = .milliseconds(200)
+    let a = ScriptedModel(steps: [[.failure(.network("down"))], [.failure(.network("down"))]])
+    let b = ScriptedModel(steps: [[.failure(.network("down"))], [.failure(.network("down"))]])
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: ref, fallbacks: [backup])),
+                      client: { $0 == backup ? b as ModelClient : a }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let out = await run(l)
+    if case .failed = out.status {} else { Issue.record("expected failed, got \(out.status)") }
+    #expect(a.requests.count == 2 && b.requests.count == 1)   // one more go for the first, never a loop
+}

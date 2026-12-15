@@ -477,3 +477,16 @@ public enum WatchTiming {
         ownerActive && heldFor < most
     }
 }
+
+/// How a page watch looks. A first try reads the page only: searching as well cost 3 to 4 brain steps a check, from
+/// the same free allowance the owner's requests need, and the quiet search failed almost every time (2026-12-16).
+/// After a check that couldn't read the page, searching is allowed again.
+public enum WatchLook {
+    public static func mayUseSearch(fails: Int) -> Bool { fails > 0 }
+
+    public static func tools(_ tools: [ToolSpec], fails: Int) -> [ToolSpec] {
+        mayUseSearch(fails: fails) ? tools : tools.filter { $0.declaration.name != "web_search" }
+    }
+
+    public static let pageOnly = " Answer from what the page shows: if it doesn't show it, that is the answer. Say UNREADABLE only if the page can't be read at all (an error, blocked, or empty)."
+}

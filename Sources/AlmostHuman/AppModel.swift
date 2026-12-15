@@ -152,6 +152,8 @@ final class AppModel: ObservableObject {
     private var runJob: (@Sendable (String) async -> JobRunner.Report)?
     /// The same, for a watch's page check: more time, since nobody is waiting.
     private var runCheck: (@Sendable (String) async -> JobRunner.Report)?
+    /// A page check that reads the page only (no web search): `WatchLook`.
+    private var runPageCheck: (@Sendable (String) async -> JobRunner.Report)?
     /// When each watch first waited for the owner to finish talking with her.
     private var heldSince: [Int64: Date] = [:]
     private var watch: AnyCancellable?
@@ -378,7 +380,8 @@ final class AppModel: ObservableObject {
             if w.fails > 0 || safariTabs[w.id] != nil, let page = await readInSafari(w) { return await checkFromSafari(w, page) }
             let ask = "Read the page \(w.target). " + Self.pageAsk(w)
             // At most five minutes: a brain that doesn't answer is tried again at the next turn.
-            let r = await Self.within(seconds: 300) { await runCheck(ask) }
+            let check = WatchLook.mayUseSearch(fails: w.fails) ? runCheck : (runPageCheck ?? runCheck)
+            let r = await Self.within(seconds: 300) { await check(ask) }
             guard let r else { await watchNote("check too slow", w.id); return await checkTrouble(w) }
             guard r.completed else { await watchNote("check failed", w.id); return await checkTrouble(w) }
             await watchNote("checked", w.id)
@@ -685,8 +688,10 @@ final class AppModel: ObservableObject {
         + "(rupees, dollars, a gram), no symbols or slashes. Don't repeat their request, don't say \"you asked\" or \"as requested\", no lists, no labels."
     private static func pageAsk(_ w: Watch, fromText: Bool = false) -> String {
         // Any way that works, for any watch: the page if it reads, otherwise a web search; give up only if nothing worked.
-        let anyWay = fromText ? " If the text doesn't show it, search the web for it (web_search) and answer from the results. Say UNREADABLE only if neither shows it." : (w.fails > 0 ? " Last time that page couldn't be read, so search the web for it first." : "")
-            + " Use any read-only way to find it: read the page; if it can't be read, is too big or is blocked, search the web and answer from what you find. Say UNREADABLE only if nothing worked."
+        let anyWay = fromText ? " If the text doesn't show it, search the web for it (web_search) and answer from the results. Say UNREADABLE only if neither shows it."
+            : !WatchLook.mayUseSearch(fails: w.fails) ? WatchLook.pageOnly
+            : " Last time that page couldn't be read, so search the web for it first."
+                + " Use any read-only way to find it: read the page; if it can't be read, is too big or is blocked, search the web and answer from what you find. Say UNREADABLE only if nothing worked."
         if w.mode == .every || w.mode == .once {
             return "Say what it shows now about: \(w.question) " + Self.spoken + anyWay
         }
@@ -1297,6 +1302,11 @@ final class AppModel: ObservableObject {
         runCheck = { what in
             await JobRunner.run(what, router: router, client: { Clients.make($0, config: cfg, keys: keys, transport: transport) },
                                 tools: tools, settings: safety, system: system, log: log, budget: .seconds(280))
+        }
+        let pageTools = WatchLook.tools(tools, fails: 0)
+        runPageCheck = { what in
+            await JobRunner.run(what, router: router, client: { Clients.make($0, config: cfg, keys: keys, transport: transport) },
+                                tools: pageTools, settings: safety, system: system, log: log, budget: .seconds(280))
         }
         let agentRouter = self.agentRouter
         let quiet: @Sendable () async -> Bool = { [weak self] in await self?.agentsMayWork() ?? true }

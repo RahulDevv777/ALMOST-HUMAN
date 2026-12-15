@@ -93,6 +93,9 @@ public struct AgentLoop: Sendable {
         // the first brain did ("close Safari" ran twice and she reported a failure, 2026-12-15).
         var doneActs: [String: (step: Int, text: String)] = [:]
         var switchedAt = -1
+        // A brain passed over for being slow gets one more go, with the full wait, before she gives up (2026-12-16:
+        // the main brain was skipped after 4 s, the backup's connection died, and the request ended).
+        var wentBack = false
         var stepNo = 0
         let clock = ContinuousClock(), started = clock.now
         let declarations = registry.declarations.map(Self.withReport)
@@ -123,7 +126,7 @@ public struct AgentLoop: Sendable {
                 let stepStart = ContinuousClock.now
                 let limit = limits.stepTimeout
                 let hasBackup = candidates.dropFirst(i + 1).contains { client($0) != nil }
-                let early: Duration? = hasBackup ? min(limits.firstWordTimeout, limit) : nil
+                let early: Duration? = hasBackup && !wentBack ? min(limits.firstWordTimeout, limit) : nil
                 do {
                     // A model that goes quiet must not keep Almost Human "thinking" forever.
                     let finished = try await withThrowingTaskGroup(of: Bool.self) { g in
@@ -175,10 +178,19 @@ public struct AgentLoop: Sendable {
                     if pe?.isTransient == true { await router.coolDown(ref, seconds: seconds) }
                     if spoke { return failed("\(name) stopped mid-answer. Ask me again?") }
                     guard let pe, pe.isTransient else { return failed("\(name) couldn't answer: \(error)") }
-                    if let next = candidates.dropFirst(i + 1).first(where: { client($0) != nil }) {
+                    if !wentBack, let next = candidates.dropFirst(i + 1).first(where: { client($0) != nil }) {
                         i = candidates.firstIndex(of: next)!
                         switchedAt = stepNo
                         let note = "\(name) is busy, using \(next.provider) for this one."
+                        onEvent(.notice(note))
+                        try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
+                        continue
+                    }
+                    if !wentBack, let back = candidates.prefix(i).first(where: { client($0) != nil }), back != ref {
+                        wentBack = true
+                        i = candidates.firstIndex(of: back)!
+                        switchedAt = stepNo
+                        let note = "\(name) didn't answer, so back to \(back.provider) for this one."
                         onEvent(.notice(note))
                         try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string(note)])))
                         continue
