@@ -148,29 +148,33 @@ struct SketchBoardView: View {
 
     @State private var start = Date()
     @State private var shown = false
+    @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var calm
     private var pacing: SketchPacing { SketchPacing(says: plan.says) }
-    private let graphite = Color(white: 0.88)
+    // A clean white board (owner, 2026-12-15): dark pencil, one deep ink colour for what she is talking about, no glow.
+    private let graphite = Color(white: 0.17)
+    private let accent = Color(red: 0.31, green: 0.27, blue: 0.76)
+    private let paper = Color(white: 0.995)
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: calm)) { tl in
             let t = calm ? 999 : tl.date.timeIntervalSince(start)
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: sketch.title).font(.system(size: 24 * min(scale, 1.2), weight: .medium, design: .serif)).foregroundStyle(style.ink)
+                    Text(verbatim: sketch.title).font(.system(size: 22 * min(scale, 1.2), weight: .semibold)).foregroundStyle(Color(white: 0.1))
                     Spacer(minLength: 16)
                     if !live.pageLabel.isEmpty {
-                        Text(verbatim: live.pageLabel).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(style.dim)
+                        Text(verbatim: live.pageLabel).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(white: 0.5))
                     }
+                    // Only there when the mouse is over the board, so nothing pokes out.
                     Button(action: close) {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(style.dim)
-                            .frame(width: 24, height: 24).background(Circle().fill(style.faint))
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.4))
+                            .frame(width: 24, height: 24).background(Circle().fill(Color.black.opacity(0.05)))
                     }
                     .buttonStyle(.plain)
+                    .opacity(hovering ? 1 : 0.25)
                     .accessibilityLabel("Close")
                 }
-                InkLine(progress: calm ? 1 : inkEase(t / 0.8)).stroke(style.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                    .inkGlow(style.accent, 3).frame(width: 64, height: 2)
                 Canvas { ctx, _ in
                     ctx.scaleBy(x: scale, y: scale)
                     draw(&ctx, t)
@@ -178,26 +182,26 @@ struct SketchBoardView: View {
                 .frame(width: plan.size.width * scale, height: plan.size.height * scale)
                 // Her words, as she says them.
                 Text(verbatim: live.caption)
-                    .font(.system(size: 16 * min(scale, 1.25), weight: .medium, design: .rounded))
-                    .foregroundStyle(Color(white: 0.93))
+                    .font(.system(size: 16 * min(scale, 1.25), weight: .regular))
+                    .foregroundStyle(Color(white: 0.25))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
-                    .frame(width: plan.size.width * scale, height: 66 * min(scale, 1.25))
+                    .frame(width: plan.size.width * scale, height: 62 * min(scale, 1.25))
                     .id(live.caption)
                     .transition(.opacity)
                     .animation(.easeOut(duration: 0.25), value: live.caption)
             }
-            .padding(EdgeInsets(top: 22, leading: 26, bottom: 26, trailing: 24))
+            .padding(EdgeInsets(top: 22, leading: 28, bottom: 18, trailing: 22))
             .background {
-                let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(Color(red: 0.035, green: 0.035, blue: 0.05).opacity(0.86))
-                    shape.stroke(style.faint, lineWidth: 1)
-                    shape.trim(from: 0, to: calm ? 1 : inkEase(t / 1.4)).stroke(style.accent.opacity(0.4), lineWidth: 1).inkGlow(style.accent, 3)
-                }
+                let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                shape.fill(paper)
+                    .overlay(shape.stroke(Color.black.opacity(0.06), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.16), radius: 28, y: 10)
             }
-            .environment(\.colorScheme, .dark)
+            // Room for the soft shadow inside the window.
+            .padding(36)
+            .environment(\.colorScheme, .light)
+            .onHover { hovering = $0 }
         }
         .fixedSize()
         .opacity(shown ? 1 : 0)
@@ -213,7 +217,7 @@ struct SketchBoardView: View {
     private func font(_ s: SketchMark.Style) -> Font {
         switch s {
         case .label: .system(size: 14, weight: .medium, design: .rounded)
-        case .heading: .system(size: 16, weight: .semibold, design: .serif)
+        case .heading: .system(size: 16, weight: .semibold)
         case .note: .system(size: 12, weight: .regular, design: .rounded)
         case .small: .system(size: 11, weight: .medium, design: .rounded)
         case .mono: .system(size: 13, weight: .regular, design: .monospaced)
@@ -245,19 +249,13 @@ struct SketchBoardView: View {
         let speaking = spoken(t)
         var monoLine = 0
         let monoCount = plan.marks.filter { if case .text(_, _, .mono, _) = $0.shape { return true }; return false }.count
-        // A faint dot grid, like a sketchbook page.
-        var dots = Path()
-        for x in stride(from: CGFloat(6), to: plan.size.width, by: 24) {
-            for y in stride(from: CGFloat(6), to: plan.size.height, by: 24) { dots.addEllipse(in: CGRect(x: x, y: y, width: 1.4, height: 1.4)) }
-        }
-        ctx.fill(dots, with: .color(.white.opacity(0.06)))
         // Highlighter swipes go under everything, growing left to right.
         for m in plan.marks {
             guard case .wash(let r) = m.shape else { continue }
             let p = inkEase(progress(m.step, t))
             guard p > 0 else { continue }
             ctx.fill(Path(roundedRect: CGRect(x: r.minX, y: r.minY, width: r.width * p, height: r.height), cornerRadius: 5),
-                     with: .color(style.accent.opacity(speaking == m.step ? 0.24 : 0.13)))
+                     with: .color(accent.opacity(speaking == m.step ? 0.16 : 0.08)))
         }
         for (i, m) in plan.marks.enumerated() {
             let p = progress(m.step, t)
@@ -265,7 +263,7 @@ struct SketchBoardView: View {
             defer { if isMono { monoLine += 1 } }
             guard p > 0 else { continue }
             let lit = m.accent || speaking == m.step
-            let color = lit ? style.accent : graphite
+            let color = lit ? accent : graphite
             let seed = i &* 7 &+ 3
             switch m.shape {
             case .wash: continue
@@ -280,9 +278,9 @@ struct SketchBoardView: View {
                 }
                 guard alpha > 0, !shown.isEmpty else { continue }
                 let tint: Color = switch s {
-                case .note, .small: Color(white: 0.72)
-                case .dim: Color(white: 0.4)
-                default: lit && (m.accent || s == .heading) ? style.accent : Color(white: 0.94)
+                case .note, .small: Color(white: 0.4)
+                case .dim: Color(white: 0.62)
+                default: lit && (m.accent || s == .heading) ? accent : Color(white: 0.12)
                 }
                 let text = ctx.resolve(Text(verbatim: shown).font(font(s)).foregroundColor(tint))
                 let fit = text.measure(in: CGSize(width: r.width, height: .greatestFiniteMagnitude))
@@ -296,15 +294,14 @@ struct SketchBoardView: View {
                 let (path, head, dashed) = shape(m.shape, seed: seed)
                 let e = inkEase(p)
                 let drawn = path.trimmedPath(from: 0, to: e)
-                let stroke = StrokeStyle(lineWidth: lit ? 1.9 : 1.6, lineCap: .round, lineJoin: .round, dash: dashed ? [5, 6] : [])
+                let stroke = StrokeStyle(lineWidth: lit ? 2.1 : 1.8, lineCap: .round, lineJoin: .round, dash: dashed ? [5, 6] : [])
                 if case .box(let r) = m.shape, e > 0.85 {
-                    ctx.fill(Path(roundedRect: r.insetBy(dx: 1, dy: 1), cornerRadius: 3), with: .color((lit ? style.accent : .white).opacity(0.045 * (e - 0.85) / 0.15)))
+                    ctx.fill(Path(roundedRect: r.insetBy(dx: 1, dy: 1), cornerRadius: 3), with: .color((lit ? accent : .black).opacity(0.035 * (e - 0.85) / 0.15)))
                 }
                 ctx.drawLayer { l in
-                    if lit { l.addFilter(.shadow(color: style.accent.opacity(0.75), radius: 4)) }
                     l.stroke(drawn, with: .color(color), style: stroke)
                     // The pencil's second, lighter pass.
-                    l.stroke(drawn.applying(CGAffineTransform(translationX: 0.7, y: 0.6)), with: .color(color.opacity(0.28)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round, dash: dashed ? [5, 6] : []))
+                    l.stroke(drawn.applying(CGAffineTransform(translationX: 0.7, y: 0.6)), with: .color(color.opacity(0.18)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round, dash: dashed ? [5, 6] : []))
                     if let head, e > 0.92 {
                         l.opacity = (e - 0.92) / 0.08
                         l.stroke(head, with: .color(color), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))

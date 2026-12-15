@@ -31,9 +31,64 @@ public struct Sketch: Sendable, Equatable {
     /// roadmap: the topic they're on now (from 0).
     public var current: Int?
 
-    /// The little pictures a scene can use.
+    /// The little pictures a drawing can use.
     public static let props = ["person", "laptop", "phone", "server", "database", "cloud", "house", "sun", "document",
-                               "box", "money", "clock", "lock", "idea", "book", "globe", "heart", "car"]
+                               "box", "money", "clock", "lock", "idea", "book", "globe", "heart", "car",
+                               "bus", "wheel", "gear", "fuel", "drop", "tree", "fire", "wind", "bolt", "battery", "eye", "brain",
+                               "key", "mail", "chart", "search", "cart", "signal", "food"]
+
+    /// Words that suggest a picture, most particular first. Owner, 2026-12-15: drawings were "boxes, boxes"; every part
+    /// is now a little picture of the real thing when its words name one.
+    static let hints: [(String, [String])] = [
+        ("bus", ["bus", "buses", "coach", "transit"]),
+        ("car", ["car", "cars", "vehicle", "taxi", "road", "traffic", "drive", "driving"]),
+        ("fuel", ["fuel", "diesel", "petrol", "gasoline", "tank", "refuel", "pump"]),
+        ("gear", ["engine", "motor", "gear", "gears", "gearbox", "machine", "mechanism", "transmission", "piston", "pistons", "crankshaft"]),
+        ("wheel", ["wheel", "wheels", "tyre", "tyres", "tire", "tires", "axle", "spin", "spins", "rotate", "rotates"]),
+        ("fire", ["fire", "heat", "heats", "heated", "boil", "boils", "burn", "burns", "burning", "flame", "flames", "hot", "combustion", "explosion", "explodes", "spark"]),
+        ("wind", ["air", "wind", "breath", "breathe", "oxygen", "exhaust", "smoke", "blow", "blows", "steam"]),
+        ("drop", ["water", "drop", "drops", "rain", "liquid", "oil", "river", "sea", "ocean", "coolant", "sweat", "milk", "tea", "coffee", "juice", "drink", "pour", "wash"]),
+        ("bolt", ["electricity", "electric", "power", "energy", "current", "voltage", "charge"]),
+        ("battery", ["battery", "batteries", "charging"]),
+        ("tree", ["tree", "trees", "plant", "plants", "leaf", "leaves", "seed", "seeds", "forest", "garden", "root", "roots"]),
+        ("sun", ["sun", "sunlight", "light", "solar", "daylight"]),
+        ("cloud", ["cloud", "clouds", "sky", "icloud"]),
+        ("heart", ["heart", "blood", "love", "health", "pulse"]),
+        ("brain", ["brain", "mind", "think", "thinks", "thinking", "memory", "remember", "ai", "decide", "decides", "neurons"]),
+        ("eye", ["eye", "eyes", "see", "sees", "look", "looks", "watch", "view", "vision", "sight"]),
+        ("food", ["food", "eat", "eats", "meal", "lunch", "dinner", "breakfast", "digest", "stomach", "cook", "cooking"]),
+        ("person", ["person", "people", "user", "users", "driver", "customer", "customers", "human", "student", "teacher", "worker",
+                    "passenger", "passengers", "man", "woman", "child", "kid", "friend", "patient", "doctor", "you", "me"]),
+        ("phone", ["phone", "mobile", "smartphone", "iphone", "call", "calls"]),
+        ("laptop", ["laptop", "computer", "pc", "mac", "browser", "screen", "website", "software", "app", "apps", "program"]),
+        ("server", ["server", "servers", "backend", "api"]),
+        ("database", ["database", "databases", "db", "storage", "records", "store", "stores", "saved"]),
+        ("globe", ["internet", "world", "web", "global", "earth", "planet", "online", "network", "country", "countries"]),
+        ("signal", ["wifi", "signal", "wireless", "radio", "bluetooth", "antenna", "broadcast"]),
+        ("mail", ["email", "emails", "mail", "message", "messages", "letter", "inbox", "send", "sends"]),
+        ("key", ["key", "keys", "password", "unlock", "login", "access", "ignition"]),
+        ("lock", ["lock", "locked", "secure", "security", "safe", "private", "privacy"]),
+        ("money", ["money", "cash", "pay", "pays", "payment", "price", "cost", "bank", "salary", "dollar", "dollars", "rupee", "rupees", "coin", "coins", "profit"]),
+        ("cart", ["shop", "shopping", "buy", "buys", "cart", "order", "orders", "purchase", "checkout"]),
+        ("chart", ["chart", "graph", "data", "growth", "stats", "statistics", "sales", "results", "numbers", "measure"]),
+        ("search", ["search", "searches", "find", "finds", "google", "lookup", "query"]),
+        ("clock", ["time", "clock", "hour", "hours", "minute", "minutes", "wait", "waits", "schedule", "timer", "later"]),
+        ("document", ["document", "documents", "file", "files", "page", "pages", "paper", "report", "note", "notes", "form", "text"]),
+        ("book", ["book", "books", "learn", "learns", "study", "read", "reads", "lesson", "school", "class"]),
+        ("idea", ["idea", "ideas", "bulb", "insight", "solution", "plan"]),
+        ("house", ["house", "home", "building", "office", "room"]),
+    ]
+
+    /// The picture for a part: the one it names, else one its words suggest, else none (it gets a numbered circle).
+    public static func picture(for part: Part) -> String? {
+        if let p = part.prop, props.contains(p) { return p }
+        // The label first, then the note; within them the earliest word that names something ("Sun heats the sea" is the sun).
+        for text in [part.label, part.detail] {
+            let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            for w in words { if let hit = hints.first(where: { $0.1.contains(w) }) { return hit.0 } }
+        }
+        return nil
+    }
 }
 
 /// Reads a drawing from the `draw` tool's arguments. Refusals never repeat what was in it.

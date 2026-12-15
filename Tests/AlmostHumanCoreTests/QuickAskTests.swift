@@ -67,3 +67,24 @@ func askingToSeeItDraws(_ s: String) { #expect(DrawAsk.allowed(s, drewBefore: fa
     #expect(rule.contains("Explain in words") && rule.contains("Don't draw unless Sam asks"))
     #expect(rule.contains("little pictures"))
 }
+
+// Owner, 2026-12-15: drawings were "boxes, boxes". Steps, loops and trees are little pictures with words now.
+@Test func stepsLoopsAndTreesArePicturesNotBoxes() throws {
+    for json in [#"{"kind":"flow","title":"A bus","parts":[{"label":"Diesel tank","say":"a"},{"label":"Engine","say":"b"},{"label":"Wheels turn","say":"c"}]}"#,
+                 #"{"kind":"cycle","title":"Water","parts":[{"label":"Sun heats the sea","say":"a"},{"label":"Clouds form","say":"b"},{"label":"Rain falls","say":"c"}]}"#,
+                 #"{"kind":"tree","title":"PC","parts":[{"label":"Computer","say":"a"},{"label":"Screen","say":"b","parent":0}]}"#] {
+        let plan = SketchLayout.plan(try SketchReader.read(try JSONValue(parsing: json).objectValue ?? [:]))
+        #expect(!plan.marks.contains { if case .box = $0.shape { return true }; return false })
+        #expect(plan.marks.contains { if case .prop = $0.shape { return true }; return false })
+    }
+}
+
+@Test func aPartsPictureComesFromItsOwnWords() {
+    func pic(_ l: String, _ d: String = "") -> String? { Sketch.picture(for: Sketch.Part(label: l, say: "", detail: d)) }
+    #expect(pic("Diesel tank") == "fuel")
+    #expect(pic("Engine", "burns fuel") == "gear")
+    #expect(pic("Sun heats the sea") == "sun")
+    #expect(pic("Clouds form") == "cloud")
+    #expect(pic("Your friend") == "person")
+    #expect(pic("Xyzzy") == nil)
+}

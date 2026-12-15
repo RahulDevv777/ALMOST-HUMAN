@@ -56,64 +56,72 @@ public enum SketchLayout {
         SketchMark(shape: .text(t, r, style, centered: centered), step: step, accent: accent)
     }
 
-    // MARK: flow: boxes in a row (two rows, snaking back, when there are more than 4), arrows between.
+    /// A part drawn as a little picture, or a numbered circle when nothing fits; never a box.
+    static func picture(_ p: Sketch.Part, _ i: Int, in r: CGRect) -> [SketchMark] {
+        if let name = Sketch.picture(for: p) { return [SketchMark(shape: .prop(name, r), step: i)] }
+        let d = min(r.width, r.height) * 0.62
+        let c = CGRect(x: r.midX - d / 2, y: r.midY - d / 2, width: d, height: d)
+        return [SketchMark(shape: .ellipse(c), step: i), text("\(i + 1)", c, .heading, i)]
+    }
+
+    // MARK: flow: pictures in a row (two rows, snaking back, when there are more than 4), words under each, arrows between.
 
     static func flow(_ s: Sketch) -> SketchPlan {
         let n = s.parts.count
         let firstRow = n <= 4 ? n : (n + 1) / 2
-        let gap: CGFloat = 54, h: CGFloat = 58, rowGap: CGFloat = 176
-        let w = min(152, (width - 80 - CGFloat(firstRow - 1) * gap) / CGFloat(firstRow))
+        let gap: CGFloat = 40, pic: CGFloat = 70, rowGap: CGFloat = 210
+        let anyDetail = s.parts.contains { !$0.detail.isEmpty }
+        let w = min(160, (width - 60 - CGFloat(firstRow - 1) * gap) / CGFloat(firstRow))
         let total = CGFloat(firstRow) * w + CGFloat(firstRow - 1) * gap
         let x0 = (width - total) / 2
         var rects: [CGRect] = []
         for i in 0..<n {
             let row = i < firstRow ? 0 : 1
             let slot = row == 0 ? i : firstRow - 1 - (i - firstRow)
-            rects.append(CGRect(x: x0 + CGFloat(slot) * (w + gap), y: 40 + CGFloat(row) * rowGap, width: w, height: h))
+            rects.append(CGRect(x: x0 + CGFloat(slot) * (w + gap), y: 28 + CGFloat(row) * rowGap, width: w, height: pic))
         }
         var marks: [SketchMark] = []
         for (i, r) in rects.enumerated() {
             if i > 0 {
                 let a = rects[i - 1]
                 let pts: [CGPoint]
-                if abs(a.minY - r.minY) > 1 { pts = [CGPoint(x: a.midX, y: a.maxY + 50), CGPoint(x: r.midX, y: r.minY - 8)] }
-                else if r.minX > a.minX { pts = [CGPoint(x: a.maxX + 6, y: a.midY), CGPoint(x: r.minX - 8, y: r.midY)] }
-                else { pts = [CGPoint(x: a.minX - 6, y: a.midY), CGPoint(x: r.maxX + 8, y: r.midY)] }
+                if abs(a.minY - r.minY) > 1 { pts = [CGPoint(x: a.midX, y: a.maxY + (anyDetail ? 94 : 50)), CGPoint(x: r.midX, y: r.minY - 8)] }
+                else if r.minX > a.minX { pts = [CGPoint(x: a.midX + pic / 2 + 8, y: a.midY), CGPoint(x: r.midX - pic / 2 - 10, y: r.midY)] }
+                else { pts = [CGPoint(x: a.midX - pic / 2 - 8, y: a.midY), CGPoint(x: r.midX + pic / 2 + 10, y: r.midY)] }
                 marks.append(SketchMark(shape: .path(pts, curved: false, arrow: true, dashed: false), step: i))
             }
-            marks.append(SketchMark(shape: .box(r), step: i))
-            marks.append(text(s.parts[i].label, r.insetBy(dx: 8, dy: 6), .label, i))
+            marks += picture(s.parts[i], i, in: CGRect(x: r.midX - pic / 2, y: r.minY, width: pic, height: pic))
+            marks.append(text(s.parts[i].label, CGRect(x: r.minX - 6, y: r.maxY + 6, width: r.width + 12, height: 38), .label, i))
             if !s.parts[i].detail.isEmpty {
-                marks.append(text(s.parts[i].detail, CGRect(x: r.minX - 12, y: r.maxY + 8, width: r.width + 24, height: 42), .note, i))
+                marks.append(text(s.parts[i].detail, CGRect(x: r.minX - 12, y: r.maxY + 36, width: r.width + 24, height: 42), .note, i))
             }
         }
         let rows: CGFloat = n > firstRow ? 2 : 1
-        return SketchPlan(size: CGSize(width: width, height: 40 + (rows - 1) * rowGap + h + 64), marks: marks, says: s.parts.map(\.say))
+        return SketchPlan(size: CGSize(width: width, height: 28 + (rows - 1) * rowGap + pic + 50 + (anyDetail ? 46 : 0)), marks: marks, says: s.parts.map(\.say))
     }
 
-    // MARK: cycle: boxes round an oval, arrows following it round and back to the start.
+    // MARK: cycle: pictures round an oval, arrows following it round and back to the start.
 
     static func cycle(_ s: Sketch) -> SketchPlan {
         let n = s.parts.count
-        let c = CGPoint(x: width / 2, y: 196), rx: CGFloat = 250, ry: CGFloat = 128
-        let w: CGFloat = 138, h: CGFloat = 50
+        let c = CGPoint(x: width / 2, y: 212), rx: CGFloat = 250, ry: CGFloat = 144
+        let pic: CGFloat = 56
         func angle(_ i: Int) -> CGFloat { -.pi / 2 + 2 * .pi * CGFloat(i) / CGFloat(n) }
         func on(_ a: CGFloat, _ k: CGFloat = 1) -> CGPoint { CGPoint(x: c.x + rx * k * cos(a), y: c.y + ry * k * sin(a)) }
-        let clear: CGFloat = n <= 4 ? 0.36 : 0.3
+        let clear: CGFloat = n <= 4 ? 0.4 : 0.32
         var marks: [SketchMark] = []
         for i in 0..<n {
             let p = on(angle(i))
-            let r = CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h)
-            marks.append(SketchMark(shape: .box(r), step: i))
-            marks.append(text(s.parts[i].label, r.insetBy(dx: 8, dy: 5), .label, i))
+            marks += picture(s.parts[i], i, in: CGRect(x: p.x - pic / 2, y: p.y - pic / 2 - 14, width: pic, height: pic))
+            marks.append(text(s.parts[i].label, CGRect(x: p.x - 74, y: p.y + pic / 2 - 10, width: 148, height: 36), .label, i))
             let a = angle(i), b = angle(i) + 2 * .pi / CGFloat(n)
-            let pts = [on(a + clear), on((a + b) / 2, 1.1), on(b - clear)]
+            let pts = [on(a + clear), on((a + b) / 2, 1.12), on(b - clear)]
             marks.append(SketchMark(shape: .path(pts, curved: true, arrow: true, dashed: false), step: i == n - 1 ? n - 1 : i + 1))
         }
-        return SketchPlan(size: CGSize(width: width, height: 392), marks: marks, says: s.parts.map(\.say))
+        return SketchPlan(size: CGSize(width: width, height: 440), marks: marks, says: s.parts.map(\.say))
     }
 
-    // MARK: tree: the top part, its parts under it, theirs under them.
+    // MARK: tree: the top part, its parts under it, theirs under them, each a picture with its words.
 
     static func tree(_ s: Sketch) -> SketchPlan {
         let n = s.parts.count
@@ -129,21 +137,20 @@ public enum SketchLayout {
             x[i] = (x[kids[i].first!] + x[kids[i].last!]) / 2
         }
         place(0)
-        let w = min(144, slot - 14), h: CGFloat = 48, levelGap: CGFloat = 112
+        let w = min(144, slot - 8), pic: CGFloat = 44, levelGap: CGFloat = 124
         var marks: [SketchMark] = []
-        func rect(_ i: Int) -> CGRect { CGRect(x: x[i] - w / 2, y: 30 + CGFloat(level(i, s)) * levelGap, width: w, height: h) }
+        func rect(_ i: Int) -> CGRect { CGRect(x: x[i] - w / 2, y: 24 + CGFloat(level(i, s)) * levelGap, width: w, height: pic) }
         for i in 0..<n {
             let r = rect(i)
             if let p = s.parts[i].parent {
                 let pr = rect(p)
-                let mid = (pr.maxY + r.minY) / 2
-                marks.append(SketchMark(shape: .path([CGPoint(x: pr.midX, y: pr.maxY + 4), CGPoint(x: (pr.midX + r.midX) / 2, y: mid), CGPoint(x: r.midX, y: r.minY - 6)],
-                                                     curved: true, arrow: false, dashed: false), step: i))
+                let from = CGPoint(x: pr.midX, y: pr.maxY + 40), to = CGPoint(x: r.midX, y: r.minY - 6)
+                marks.append(SketchMark(shape: .path([from, CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2), to], curved: true, arrow: false, dashed: false), step: i))
             }
-            marks.append(SketchMark(shape: .box(r), step: i))
-            marks.append(text(s.parts[i].label, r.insetBy(dx: 6, dy: 5), i == 0 ? .heading : .label, i))
+            marks += picture(s.parts[i], i, in: CGRect(x: r.midX - pic / 2, y: r.minY, width: pic, height: pic))
+            marks.append(text(s.parts[i].label, CGRect(x: r.minX, y: r.maxY + 4, width: r.width, height: 32), i == 0 ? .heading : .label, i))
         }
-        return SketchPlan(size: CGSize(width: width, height: 30 + CGFloat(depth(s)) * levelGap + h + 30), marks: marks, says: s.parts.map(\.say))
+        return SketchPlan(size: CGSize(width: width, height: 24 + CGFloat(depth(s)) * levelGap + pic + 44), marks: marks, says: s.parts.map(\.say))
     }
 
     // MARK: compare: columns side by side, a heading underlined, the points under it.
@@ -265,8 +272,7 @@ public enum SketchLayout {
                 let words = s.parts[i - 1].detail
                 if !words.isEmpty { marks.append(text(words, CGRect(x: px + size / 2 + 6, y: 62, width: slot - size - 12, height: 38), .small, i)) }
             }
-            let name = Sketch.props.contains(p.prop ?? "") ? p.prop! : "box"
-            marks.append(SketchMark(shape: .prop(name, CGRect(x: cx - size / 2, y: 56, width: size, height: size)), step: i))
+            marks += picture(p, i, in: CGRect(x: cx - size / 2, y: 56, width: size, height: size))
             marks.append(text(p.label, CGRect(x: cx - min(slot, 160) / 2 + 4, y: 162, width: min(slot, 160) - 8, height: 40), .label, i))
         }
         return SketchPlan(size: CGSize(width: width, height: 214), marks: marks, says: s.parts.map(\.say))
