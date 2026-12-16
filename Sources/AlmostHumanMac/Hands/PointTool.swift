@@ -37,7 +37,7 @@ public enum PointTool {
             guard let edges else { return nil }
             let items = await edges.items()
             guard let item = EdgeMatch.best(words, in: items) else {
-                await note?("point: nothing fits in the menu bar or Dock (" + EdgeMatch.seen(items) + ")")
+                await note?("point: nothing fits in the menu bar or Dock (" + EdgeMatch.seen(items) + "; " + MacScreenEdges.lastAgentNote + ")")
                 return nil
             }
             guard await ring.show(item.frame, over: item.place) else {

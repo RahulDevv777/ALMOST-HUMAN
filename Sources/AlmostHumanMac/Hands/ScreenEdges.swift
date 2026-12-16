@@ -55,6 +55,10 @@ public enum EdgeMatch {
 /// The real menu bar and Dock, read through Accessibility.
 public struct MacScreenEdges: ScreenEdges {
     public init() {}
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var agentNote = ""
+    /// What the last read found in MenuBarAgent, for the log when nothing fits.
+    public static var lastAgentNote: String { lock.withLock { agentNote } }
 
     public func items() async -> [EdgeItem] {
         let apps = await MainActor.run {
@@ -87,9 +91,15 @@ public struct MacScreenEdges: ScreenEdges {
                     let id = (attr(item, kAXIdentifierAttribute) as? String) ?? ""
                     add(item, "menu bar", apple: id.hasPrefix("com.apple."), to: &out)
                 }
-                if found.isEmpty {
-                    NSLog("[almost-human] menu bar: MenuBarAgent shows no icons (roles: %@)", children(app).compactMap { attr($0, kAXRoleAttribute) as? String }.joined(separator: ","))
-                }
+                // For the activity log (NSLog lines vanish within hours): roles and macOS ids only, never other apps' names.
+                let roles = found.isEmpty
+                    ? children(app).compactMap { attr($0, kAXRoleAttribute) as? String }
+                    : found.map { e in
+                        let id = (attr(e, kAXIdentifierAttribute) as? String) ?? ""
+                        return [(attr(e, kAXSubroleAttribute) as? String) ?? (attr(e, kAXRoleAttribute) as? String) ?? "?",
+                                id.hasPrefix("com.apple.") ? String(id.split(separator: ".").last ?? "") : "app"].joined(separator: ":")
+                    }
+                lock.withLock { agentNote = "MenuBarAgent: \(found.count) icons [\(roles.prefix(12).joined(separator: ","))]" }
             }
             if bundle == "com.apple.dock" {
                 for list in children(app) { for item in children(list) { add(item, "Dock", apple: true, to: &out) } }
