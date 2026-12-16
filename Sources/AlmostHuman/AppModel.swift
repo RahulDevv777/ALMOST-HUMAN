@@ -253,6 +253,7 @@ final class AppModel: ObservableObject {
                 tick += 1
                 await self?.messageMoment()
                 if tick % 4 == 0 { await self?.quietMoment() }
+                if tick % 4 == 2 { await self?.remindersDue() }
                 // Watches have their own beat: a busy or open Almost Human must not stop them being looked at.
                 // On their own task: a slow page check must not hold up messages or anything else here.
                 // Every 5 s, so "every 30 seconds" can be kept; a watch only runs when it is due, one at a time.
@@ -273,6 +274,20 @@ final class AppModel: ObservableObject {
             try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string("agent told"), "agent": .number(Double(news.id))])))
         }
         if helper == nil, coordinator.state == .hidden { await sendDueMessage() }
+    }
+
+    /// A reminder with a time, said aloud when it comes due (owner, 2026-12-16: "it didn't remind me by its voice").
+    /// First in line among the things she tells; said at once when she can, otherwise as soon as she can talk.
+    private func remindersDue() async {
+        guard voiceReady, let items = try? await MacTools.calendarStore.reminders(includeDone: false) else { return }
+        let now = Date()
+        var told = DueReminders.pruned(Set(UserDefaults.standard.stringArray(forKey: "remindersTold") ?? []), now: now)
+        let due = DueReminders.due(items, now: now, told: told)
+        guard !due.isEmpty else { return }
+        for d in due.reversed() { jobNews.insert(d.line, at: 0); told.insert(d.key) }
+        UserDefaults.standard.set(Array(told), forKey: "remindersTold")
+        try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string("reminder due"), "count": .number(Double(due.count))])))
+        if helper == nil { await sayJobNews() }
     }
 
     private func quietMoment() async {

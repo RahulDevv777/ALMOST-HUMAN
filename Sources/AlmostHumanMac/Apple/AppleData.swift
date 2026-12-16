@@ -17,6 +17,8 @@ public struct NewEvent: Sendable, Equatable {
 public struct ReminderInfo: Sendable, Equatable {
     public let id: String, title: String, due: Date?, done: Bool, list: String
     public var repeats: Bool = false
+    /// Due at a time of day, not just on a day: only these are said aloud when due.
+    public var timed: Bool = true
 }
 
 public struct ContactInfo: Sendable, Equatable {
@@ -85,7 +87,7 @@ public final class EventKitStore: CalendarStore, @unchecked Sendable {
                 c.resume(returning: (list ?? []).map { ($0.calendarItemIdentifier, $0.title ?? "", $0.dueDateComponents, $0.isCompleted, $0.calendar?.title ?? "", $0.hasRecurrenceRules) })
             }
         }
-        return items.map { ReminderInfo(id: $0.0, title: $0.1, due: $0.2.flatMap { Calendar.current.date(from: $0) }, done: $0.3, list: $0.4, repeats: $0.5) }
+        return items.map { ReminderInfo(id: $0.0, title: $0.1, due: $0.2.flatMap { Calendar.current.date(from: $0) }, done: $0.3, list: $0.4, repeats: $0.5, timed: $0.2?.hour != nil) }
     }
 
     public func reminderLists() async throws -> [String] {

@@ -58,10 +58,16 @@ public enum PointTool {
             classify: { a in HandsTools.isHandsOff(a["target"]?.stringValue) ? .blocked(HandsTools.offReason) : .observe },
             run: { a, _ in
                 let words = a["text"]?.stringValue ?? ""
-                if EdgeMatch.meansEdge(a["target"]?.stringValue) {
-                    return await onEdge(words) ?? .failed("I can't see an icon with those words in the menu bar or the Dock, so I drew nothing. Tell the owner; don't guess.")
+                // "Show me the search icon" was looked for in the menu bar only, while it was in the window in front
+                // (2026-12-16): the edge first when asked, then the window in front, before saying it can't be seen.
+                let edgeFirst = EdgeMatch.meansEdge(a["target"]?.stringValue)
+                if edgeFirst, let r = await onEdge(words) { return r }
+                let target = edgeFirst ? "front" : (a["target"]?.stringValue ?? "front")
+                guard let w = try? await driver.window(target) else {
+                    if edgeFirst { return .failed("I can't see an icon with those words in the menu bar, the Dock or the window in front, so I drew nothing. Tell the owner; don't guess.") }
+                    _ = try await driver.window(target)
+                    return .failed("I can't see that window.")
                 }
-                let w = try await driver.window(a["target"]?.stringValue ?? "front")
                 if HandsTools.isHandsOff(w.app) { return .failed(HandsTools.offReason) }
                 guard AppName.key(await driver.frontApp()) == AppName.key(w.app) else {
                     return .failed("\(w.app) isn't in front, so I drew nothing. It has to be the app in front.")
@@ -71,7 +77,7 @@ public enum PointTool {
                 var seen: [CGRect] = []
                 tied = tied.filter { c in if seen.contains(c.frame!) { return false }; seen.append(c.frame!); return true }
                 guard var chosen = tied.first else {
-                    if let r = await onEdge(words) { return r }
+                    if !edgeFirst, let r = await onEdge(words) { return r }
                     return .failed("I can't see a button, link, field or menu with those words in that window, so I drew nothing. Tell the owner; don't click or open anything to look for it.")
                 }
                 if tied.count > 1 {
@@ -85,7 +91,7 @@ public enum PointTool {
                 guard await ring.show(chosen.frame!, over: w.app) else {
                     return .failed("That spot is off screen or covered by something else, so I drew nothing. Tell the owner; don't click or move anything.")
                 }
-                return .ok("I've drawn a ring round the \(chosen.role.dropFirst(2).lowercased()) \"\(chosen.text)\" in \(w.app). Say in one line what it is.")
+                return .ok("I've drawn a ring round the \(chosen.role.dropFirst(2).lowercased()) \"\(chosen.text)\" in \(w.app). Say in one line what it is; if it isn't what they asked for, say so and ask what they meant.")
             })
     }
 }

@@ -174,3 +174,12 @@ func aMenuBarIconIsRinged(_ json: String) async throws {
     let box = PointerPath.shape().boundingBoxOfPath
     #expect(box.minX >= 2 && box.maxY <= 32 && box.contains(CGPoint(x: PointerPath.tip.x + 1, y: PointerPath.tip.y - 2)))
 }
+
+// 2026-12-16: "show me the search icon" was looked for only in the menu bar while it was in the window in front.
+@Test func aButtonAskedForInTheMenuBarIsFoundInTheWindowInFront() async throws {
+    let search = CGRect(x: 300, y: 150, width: 24, height: 24)
+    let front = window([node("AXButton", "Plugins", at: attach), node("AXButton", "Search", at: search)])
+    let (r, rings) = try await pointEdge(#"{"text":"Search","target":"menu bar"}"#, front: front)
+    #expect(r.status == .ok && rings.shown == [search])
+    #expect(r.text.contains("if it isn't what they asked for"))
+}

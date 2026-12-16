@@ -4,6 +4,8 @@ import AlmostHumanCore
 /// Every tool Almost Human has on a Mac, and how she describes the Mac to the model. Used by the app and by `almost-human-cli run`.
 public enum MacTools {
     static let calendar = EventKitStore()
+    /// The owner's calendar and Reminders, for what she says aloud when a reminder is due.
+    public static var calendarStore: CalendarStore { calendar }
     static let contacts = SystemContacts()
 
     public static func all(screen: MacScreen) -> [ToolSpec] {
