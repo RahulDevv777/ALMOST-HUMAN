@@ -144,3 +144,22 @@ func aMenuBarIconIsRinged(_ json: String) async throws {
     if case .failed = r.status {} else { Issue.record("expected failed") }
     #expect(rings.shown.isEmpty)
 }
+
+// 2026-12-16: Wi-Fi still wasn't found; an icon is now matched by every name it has, macOS's own id included.
+@Test func anIconIsFoundByAnyOfItsNames() {
+    let item = EdgeItem(place: "menu bar", text: "Control Centre item", frame: CGRect(x: 1, y: 0, width: 20, height: 20), also: ["wifi"], apple: true)
+    #expect(EdgeMatch.best("Wi-Fi", in: [item]) == item)
+}
+
+@Test func theLogNamesOnlyMacOSsOwnIcons() {
+    let items = [EdgeItem(place: "menu bar", text: "Wi-Fi", frame: .zero, apple: true),
+                 EdgeItem(place: "menu bar", text: "SomeApp", frame: .zero), EdgeItem(place: "Dock", text: "Safari", frame: .zero, apple: true)]
+    let line = EdgeMatch.seen(items)
+    #expect(line.contains("2 menu-bar icons") && line.contains("Wi-Fi") && !line.contains("SomeApp"))
+}
+
+@Test func ringsDrawnTogetherStayTogether() {
+    let t = Date()
+    #expect(!RingGroup.stale(drawnAt: t, now: t.addingTimeInterval(1)))
+    #expect(RingGroup.stale(drawnAt: t, now: t.addingTimeInterval(5)))
+}

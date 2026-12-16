@@ -7,7 +7,13 @@ public struct EdgeItem: Sendable, Equatable {
     public let place: String   // "menu bar" or "Dock"
     public let text: String
     public let frame: CGRect
-    public init(place: String, text: String, frame: CGRect) { self.place = place; self.text = text; self.frame = frame }
+    /// Other names it answers to: its help text and macOS's own id ("wifi" from com.apple.menuextra.wifi).
+    public let also: [String]
+    /// Whether it belongs to macOS itself (Control Center, the menu bar's own icons, the Dock).
+    public let apple: Bool
+    public init(place: String, text: String, frame: CGRect, also: [String] = [], apple: Bool = false) {
+        self.place = place; self.text = text; self.frame = frame; self.also = also; self.apple = apple
+    }
 }
 
 /// Reads the menu-bar icons and the Dock. Only reads; nothing is pressed.
@@ -31,10 +37,18 @@ public enum EdgeMatch {
     public static func best(_ words: String, in items: [EdgeItem]) -> EdgeItem? {
         let w = key(words.replacingOccurrences(of: #"(?i)\b(icon|button|symbol|logo|menu|in the menu bar|in the dock)\b"#, with: "", options: .regularExpression))
         guard !w.isEmpty else { return nil }
-        let named = items.filter { !key($0.text).isEmpty }
-        if let same = named.first(where: { key($0.text) == w }) { return same }
-        return named.filter { key($0.text).contains(w) || w.contains(key($0.text)) }
-            .min { abs(key($0.text).count - w.count) < abs(key($1.text).count - w.count) }
+        func names(_ i: EdgeItem) -> [String] { ([i.text] + i.also).map(key).filter { !$0.isEmpty } }
+        if let same = items.first(where: { names($0).contains(w) }) { return same }
+        func gap(_ i: EdgeItem) -> Int { names(i).filter { $0.contains(w) || w.contains($0) }.map { abs($0.count - w.count) }.min() ?? .max }
+        return items.filter { gap($0) != .max }.min { gap($0) < gap($1) }
+    }
+
+    /// For the log when nothing fits: how many icons were read, and the names of macOS's own (never other apps', which
+    /// could say what someone has installed).
+    public static func seen(_ items: [EdgeItem]) -> String {
+        let bar = items.filter { $0.place == "menu bar" }
+        let mine = bar.filter(\.apple).map { ([$0.text] + $0.also).joined(separator: "/") }
+        return "\(bar.count) menu-bar icons, \(items.count - bar.count) in the Dock; macOS's own: " + (mine.isEmpty ? "none" : mine.joined(separator: ", "))
     }
 }
 
@@ -56,23 +70,25 @@ public struct MacScreenEdges: ScreenEdges {
         var out: [EdgeItem] = []
         for (pid, bundle) in apps {
             let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.25)
-            if let bar = attr(app, "AXExtrasMenuBar") {
-                for item in children(bar as! AXUIElement) { add(item, "menu bar", to: &out) }
+            let apple = bundle.hasPrefix("com.apple.")
+            // macOS's own icons get longer: Control Center may be slow to answer while busy.
+            AXUIElementSetMessagingTimeout(app, apple ? 1.0 : 0.25)
+            if let bar = attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+                for item in children(bar as! AXUIElement) { add(item, "menu bar", apple: apple, to: &out) }
             }
             if bundle == "com.apple.dock" {
-                for list in children(app) { for item in children(list) { add(item, "Dock", to: &out) } }
+                for list in children(app) { for item in children(list) { add(item, "Dock", apple: true, to: &out) } }
             }
         }
         return out
     }
 
-    private static func add(_ e: AXUIElement, _ place: String, to out: inout [EdgeItem]) {
-        let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].lazy
-            .compactMap { attr(e, $0) as? String }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            ?? (attr(e, kAXIdentifierAttribute) as? String)?.split(separator: ".").last.map(String.init)
-        guard let words, let frame = frame(e), frame.width > 0, frame.height > 0 else { return }
-        out.append(EdgeItem(place: place, text: words.replacingOccurrences(of: "\u{2011}", with: "-"), frame: frame))
+    private static func add(_ e: AXUIElement, _ place: String, apple: Bool, to out: inout [EdgeItem]) {
+        let clean = { (s: String) in s.replacingOccurrences(of: "\u{2011}", with: "-").trimmingCharacters(in: .whitespaces) }
+        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].compactMap { attr(e, $0) as? String }.map(clean).filter { !$0.isEmpty }
+        if let id = attr(e, kAXIdentifierAttribute) as? String, let last = id.split(separator: ".").last { names.append(String(last)) }
+        guard let first = names.first, let frame = frame(e), frame.width > 0, frame.height > 0 else { return }
+        out.append(EdgeItem(place: place, text: first, frame: frame, also: Array(names.dropFirst()), apple: apple))
     }
 
     private static func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {

@@ -4,11 +4,15 @@ import AlmostHumanMac
 /// One red ring on the screen. Clicks pass through it and it is left out of screenshots.
 @MainActor
 final class RingPanel: RingShower {
-    private var panel: NSPanel?
+    /// Rings drawn together stay up together ("show me all five", 2026-12-16: each ring hid the one before). A ring from
+    /// an earlier request goes when a new one comes.
+    private var panels: [(panel: NSPanel, at: Date, id: Int)] = []
     private var drawn = 0
 
     func show(_ rect: CGRect, over app: String) async -> Bool {
-        hide()
+        let now = Date()
+        for old in panels where RingGroup.stale(drawnAt: old.at, now: now) { old.panel.orderOut(nil) }
+        panels.removeAll { RingGroup.stale(drawnAt: $0.at, now: now) }
         guard let primary = NSScreen.screens.first else { return false }
         let target = RingPlace.cocoa(rect, primaryHeight: primary.frame.height)
         let middle = CGPoint(x: target.midX, y: target.midY)
@@ -33,19 +37,21 @@ final class RingPanel: RingShower {
         p.contentView = view
         p.setFrame(frame, display: true)
         p.orderFrontRegardless()
-        panel = p
+        drawn += 1
         let this = drawn
+        panels.append((p, now, this))
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
-            if self?.drawn == this { self?.hide() }
+            guard let self, let i = self.panels.firstIndex(where: { $0.id == this }) else { return }
+            self.panels[i].panel.orderOut(nil)
+            self.panels.remove(at: i)
         }
         return true
     }
 
     func hide() {
-        drawn += 1
-        panel?.orderOut(nil)
-        panel = nil
+        for r in panels { r.panel.orderOut(nil) }
+        panels = []
     }
 
     /// Ordinary and floating windows, front to back.

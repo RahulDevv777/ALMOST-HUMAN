@@ -506,3 +506,9 @@ private func page(_ m: MemoryStore, _ words: String, kind: WatchKind = .web, url
     #expect(WatchLook.tools(all, fails: 1).map(\.declaration.name) == ["read_page", "web_search", "open"])
     #expect(!WatchLook.pageOnly.contains("search"))
 }
+
+// 2026-12-16: checks cut short by the Mac's maintenance sleeps were counted as failures and moved the watch to Safari.
+@Test func aCheckCutShortBySleepIsNoFailure() {
+    #expect(WatchTrouble.slept(running: .seconds(913), awake: .seconds(20)))
+    #expect(!WatchTrouble.slept(running: .seconds(300), awake: .seconds(298)))   // a slow brain on an awake Mac still counts
+}

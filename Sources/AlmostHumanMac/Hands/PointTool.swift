@@ -23,12 +23,23 @@ public enum RingPlace {
     }
 }
 
+/// Which rings belong together: those drawn within a few seconds of each other (one request pointing at several things).
+public enum RingGroup {
+    public static let window: TimeInterval = 3
+    public static func stale(drawnAt: Date, now: Date) -> Bool { now.timeIntervalSince(drawnAt) > window }
+}
+
 /// Almost Human's `point` tool: rings one control on the real screen. It only looks and draws.
 public enum PointTool {
-    public static func make(driver: AppDriver, ring: RingShower, edges: ScreenEdges? = nil) -> ToolSpec {
+    public static func make(driver: AppDriver, ring: RingShower, edges: ScreenEdges? = nil, note: (@Sendable (String) async -> Void)? = nil) -> ToolSpec {
         /// A menu-bar or Dock icon, outside every app window (2026-12-16: the Wi-Fi icon couldn't be pointed at).
         @Sendable func onEdge(_ words: String) async -> ToolResult? {
-            guard let edges, let item = EdgeMatch.best(words, in: await edges.items()) else { return nil }
+            guard let edges else { return nil }
+            let items = await edges.items()
+            guard let item = EdgeMatch.best(words, in: items) else {
+                await note?("point: nothing fits in the menu bar or Dock (" + EdgeMatch.seen(items) + ")")
+                return nil
+            }
             guard await ring.show(item.frame, over: item.place) else {
                 return .failed("That icon is off screen or hidden, so I drew nothing. Tell the owner; don't click or move anything.")
             }

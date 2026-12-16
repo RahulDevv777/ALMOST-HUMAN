@@ -156,6 +156,8 @@ final class AppModel: ObservableObject {
     private var runPageCheck: (@Sendable (String) async -> JobRunner.Report)?
     /// When each watch first waited for the owner to finish talking with her.
     private var heldSince: [Int64: Date] = [:]
+    /// When each watch's current check began, on a clock that runs through sleep and one that stops: `WatchTrouble.slept`.
+    private var checkBegan: [Int64: (running: ContinuousClock.Instant, awake: SuspendingClock.Instant)] = [:]
     private var watch: AnyCancellable?
     private var newWords: AnyCancellable?
     /// The words of the request being answered, typed or said, and whether they asked for a drawing.
@@ -338,6 +340,7 @@ final class AppModel: ObservableObject {
         guard !phoneOnCall, let w = try? await memory.dueWatches(now: Date()).first(where: {
             switch $0.kind { case .web: return !pageBusy; case .screen: return !tabBusy && helper == nil; case .mail: return !watchBusy; case .app: return !appBusy }
         }) else { return }
+        checkBegan[w.id] = (ContinuousClock.now, SuspendingClock.now)
         switch w.kind { case .web: pageBusy = true; case .screen: tabBusy = true; case .mail: watchBusy = true; case .app: appBusy = true }
         defer { switch w.kind { case .web: pageBusy = false; case .screen: tabBusy = false; case .mail: watchBusy = false; case .app: appBusy = false } }
         let now = Date(), next = now.addingTimeInterval(w.interval)
@@ -643,6 +646,11 @@ final class AppModel: ObservableObject {
     /// third failure in a row they are told once, the way they asked to hear about it; after that she keeps trying quietly.
     private func checkTrouble(_ w: Watch) async {
         guard let memory else { return }
+        if let began = checkBegan[w.id], WatchTrouble.slept(running: ContinuousClock.now - began.running, awake: SuspendingClock.now - began.awake) {
+            await watchNote("check cut short by the Mac sleeping: not counted", w.id)
+            try? await memory.checked(w.id, next: Date().addingTimeInterval(WatchTrouble.soon), seenUpTo: nil)
+            return
+        }
         let fails = (try? await memory.checkFailed(w.id, now: Date())) ?? 1
         switch WatchTrouble.next(fails: fails, kind: w.kind) {
         case .retrySoon:
@@ -1277,7 +1285,9 @@ final class AppModel: ObservableObject {
             guard let self else { return .cancelled }
             return await self.askTyped(q)
         }), MacTools.scheduledMessages($0)] } ?? [])
-        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring, edges: MacScreenEdges()), CardTool.make(cards), DrawTool.make(board, asked: { [weak self] in await MainActor.run { self?.drawAsked ?? false } },
+        let tools = (memory.map { OutgoingGuard.wrap(base, store: $0) } ?? base) + [PointTool.make(driver: MacDriver(), ring: ring, edges: MacScreenEdges(), note: { [log] n in
+            try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string(n)])))
+        }), CardTool.make(cards), DrawTool.make(board, asked: { [weak self] in await MainActor.run { self?.drawAsked ?? false } },
                                                                                                    isQuick: { [weak self] in await MainActor.run { QuickAsk.isQuick(self?.requestWords ?? "") } })]
         sender = base.first { $0.name == "send_message" }
         let mine = tools + (agents.map { [AgentTool.make($0)] } ?? []) + (phone?.callTool().map { [$0] } ?? [])
