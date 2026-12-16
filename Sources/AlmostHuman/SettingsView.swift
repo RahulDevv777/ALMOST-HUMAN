@@ -108,6 +108,7 @@ struct VoiceTab: View {
             if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
             Toggle("Wake up when I say \"Hey \(model.config.persona.displayName)\"", isOn: Binding(get: { model.config.voice.wakeWord }, set: { model.config.voice.wakeWord = $0; model.save() }))
             VoiceIDSection(model: model)
+            HearingTestSection(model: model)
             Toggle("Let me interrupt by talking", isOn: Binding(get: { model.config.voice.interrupt }, set: { model.config.voice.interrupt = $0; model.save() }))
             Text("While an answer is spoken the mic stays on, with the assistant's own voice taken out of it.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -390,5 +391,52 @@ struct VoiceIDSection: View {
             }
             if !model.voiceNote.isEmpty { Text(model.voiceNote).font(.caption).foregroundStyle(.secondary) }
         }
+    }
+}
+
+
+/// The hearing test: the owner reads five sentences at the desk and five from the bed, each twice (noise removal on and
+/// off), and sees how many words her ears got wrong each way. It changes nothing by itself.
+struct HearingTestSection: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Section("Hearing test") {
+            if let step = model.hearingStep {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch step.phase {
+                    case .move:
+                        Text("Go to \(step.place) and sit or lie the way you usually talk to me. Talk normally, not louder.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("I'm at \(step.place): start") { model.hearingContinue() }
+                    case .ready, .speaking:
+                        Text("\(step.place.prefix(1).uppercased() + step.place.dropFirst()): sentence \(step.number) of \(step.of)").font(.caption).foregroundStyle(.secondary)
+                        Text("\u{201C}\(step.sentence)\u{201D}").font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        if step.phase == .ready { Label("Get ready…", systemImage: "hourglass").foregroundStyle(.secondary) }
+                        else { Label("Read it out loud now", systemImage: "mic.fill") }
+                    case .writing(let n, let of):
+                        Label("Writing down what I heard: \(n) of \(of)…", systemImage: "waveform")
+                    case .done(let lines):
+                        Text("What I got wrong:").font(.headline)
+                        ForEach(lines, id: \.self) { Text($0).font(.callout) }
+                        Text("Tell Claude the test is done: it picks the best way for my ears from these numbers.").font(.caption).foregroundStyle(.secondary)
+                    case .failed(let why):
+                        Label(why, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                    }
+                    Button(isDone(step) ? "Close" : "Cancel") { model.cancelHearingTest() }.controlSize(.small)
+                }
+                .padding(.vertical, 4)
+            } else {
+                Text("About four minutes: read five short sentences at your desk and the same five from your bed, each twice. It shows how many words I get wrong, so my ears can be set the best way. Nothing is changed by the test.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Start the hearing test") { model.startHearingTest() }
+            }
+        }
+    }
+
+    private func isDone(_ s: AppModel.HearingStep) -> Bool {
+        if case .done = s.phase { return true }
+        if case .failed = s.phase { return true }
+        return false
     }
 }

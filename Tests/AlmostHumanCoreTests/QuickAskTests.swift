@@ -92,3 +92,21 @@ func askingToSeeItDraws(_ s: String) { #expect(DrawAsk.allowed(s, drewBefore: fa
     #expect(pic("Your friend") == "person")
     #expect(pic("Xyzzy") == nil)
 }
+
+// Hearing test (2026-12-16): wrong words are counted the way a person would, so the numbers can be trusted.
+@Test func theHearingTestCountsWrongWords() {
+    #expect(HearingScore.errors(said: "Close Safari and open my Downloads folder.", heard: "close safari and open my downloads folder") == 0)
+    #expect(HearingScore.errors(said: "Close Safari.", heard: "Glóf safari") == 1)
+    #expect(HearingScore.errors(said: "at six in the evening", heard: "at 6 in the evening") == 0)
+    #expect(HearingScore.errors(said: "what's on my calendar", heard: "what's on calendar today") == 2)
+    var t = HearingScore.Tally(); t.add(said: "one two three four", heard: "one two tree four")
+    #expect(t.percent == 25)
+}
+
+@Test func theHearingTestPicksTheWayWithFewestWrongWords() {
+    let r = [HearingReading(place: "your desk", cleanup: true, said: "close safari", heard: "low safari", heardWithHints: "close safari", loudness: -30),
+             HearingReading(place: "your desk", cleanup: false, said: "close safari", heard: "close safari", heardWithHints: "close safari", loudness: -24)]
+    #expect(HearingReport.best(r)?.cleanup == false)
+    #expect(HearingTest.describe(HearingReport.lines(r)).count == 2)
+    #expect(abs(HearingReport.loudness([Float](repeating: 0.1, count: 3200)) + 20) < 0.01)
+}

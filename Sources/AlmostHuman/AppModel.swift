@@ -1550,6 +1550,84 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: hearing test (owner's "start", 2026-12-16): measures her ears at the desk and the bed. It changes nothing.
+
+    struct HearingStep: Equatable {
+        enum Phase: Equatable { case move, ready, speaking, writing(Int, Int), done([String]), failed(String) }
+        var number: Int, of: Int, sentence: String, place: String, phase: Phase
+    }
+    @Published private(set) var hearingStep: HearingStep?
+    private var hearingTask: Task<Void, Never>?
+    private var hearingGo: CheckedContinuation<Void, Never>?
+
+    func startHearingTest() {
+        guard coordinator.state == .hidden else { voiceNote = "Turn me off first (tap Right Shift), then start the hearing test."; return }
+        guard !teachingVoice else { return }
+        hearingTask?.cancel()
+        teachingVoice = true
+        stateChanged(coordinator.state)
+        let name = Called.current
+        let sentences = HearingTest.sentences(name: name), hints = HearingTest.hints(name: name)
+        hearingTask = Task { [weak self] in
+            guard let self else { return }
+            defer { teachingVoice = false; stateChanged(coordinator.state) }
+            var clips: [(place: String, cleanup: Bool, said: String, samples: [Float])] = []
+            let of = sentences.count * 2
+            for place in HearingTest.places {
+                hearingStep = .init(number: 0, of: of, sentence: "", place: place, phase: .move)
+                await withCheckedContinuation { hearingGo = $0 }
+                for (i, said) in sentences.enumerated() {
+                    for cleanup in [true, false] {
+                        guard !Task.isCancelled else { return }
+                        hearingStep = .init(number: i * 2 + (cleanup ? 1 : 2), of: of, sentence: said, place: place, phase: .ready)
+                        try? await Task.sleep(for: .seconds(1.8))
+                        guard !Task.isCancelled else { return }
+                        hearingStep?.phase = .speaking
+                        clips.append((place, cleanup, said, await recordForTest(seconds: 6, cleanup: cleanup)))
+                    }
+                }
+            }
+            let ears = HearingEars()
+            do { try await ears.load() } catch { hearingStep?.phase = .failed(error.localizedDescription); return }
+            var readings: [HearingReading] = []
+            for (k, c) in clips.enumerated() {
+                guard !Task.isCancelled else { return }
+                hearingStep?.phase = .writing(k + 1, clips.count)
+                readings.append(HearingReading(place: c.place, cleanup: c.cleanup, said: c.said,
+                                               heard: await ears.write(c.samples), heardWithHints: await ears.write(c.samples, hints: hints),
+                                               loudness: HearingReport.loudness(c.samples)))
+            }
+            await ears.unload()
+            let lines = HearingReport.lines(readings)
+            // What was heard stays on this Mac (for working out the fix); the log keeps only the numbers.
+            let file = AssistantConfig.defaultURL.deletingLastPathComponent().appendingPathComponent("hearing-test.json")
+            try? JSONEncoder().encode(readings).write(to: file, options: .atomic)
+            try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object(["note": .string("hearing test"),
+                "results": .array(lines.map { .string("\($0.place)|cleanup \($0.cleanup)|hints \($0.hints)|\($0.tally.wrong)/\($0.tally.total)|\($0.loudness) dB") })])))
+            hearingStep?.phase = .done(HearingTest.describe(lines))
+        }
+    }
+
+    /// The owner is in place: start reading.
+    func hearingContinue() { hearingGo?.resume(); hearingGo = nil }
+
+    func cancelHearingTest() {
+        hearingTask?.cancel(); hearingTask = nil
+        hearingGo?.resume(); hearingGo = nil
+        sharedMic.stop()
+        hearingStep = nil
+    }
+
+    /// Listens for a fixed time, with Apple's noise removal on or off.
+    private func recordForTest(seconds: Double, cleanup: Bool) async -> [Float] {
+        final class Box: @unchecked Sendable { let l = NSLock(); var s: [Float] = []; func add(_ c: [Float]) { l.withLock { s += c } }; var all: [Float] { l.withLock { s } } }
+        let box = Box()
+        do { try sharedMic.start({ box.add($0) }, cleanup: cleanup, ready: {}, failed: { _ in }) } catch { return [] }
+        try? await Task.sleep(for: .seconds(seconds))
+        sharedMic.stop()
+        return box.all
+    }
+
     func cancelVoiceSetup() {
         voiceTask?.cancel(); voiceTask = nil
         sharedMic.stop()
