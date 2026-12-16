@@ -196,7 +196,7 @@ final class AppModel: ObservableObject {
         }
         if voicePrint != nil { Task { [voiceID] in try? await voiceID.prepare() } }
         coordinator.voiceGate = { [weak self] samples in await self?.isOwnerVoice(samples) ?? true }
-        coordinator.ownerConfirmed = { [weak self] samples in await self?.isOwnerVoice(samples, mustCheck: true) ?? false }
+        coordinator.voiceWhileWorking = { [weak self] samples in await self?.voiceWhileWorking(samples) ?? .unsure }
         // Her ears close after 30 s with nothing from the owner, or three other voices in a row, when she can still be
         // woken by her name (owner's OK, 2026-12-15). Without the wake word she listens until Right Shift, as before.
         coordinator.restAfter = { [weak self] in self?.config.voice.wakeWord == true ? 30 : nil }
@@ -1495,12 +1495,27 @@ final class AppModel: ObservableObject {
     /// so a problem here can never make her deaf. Logs only the distance, never words.
     private var turnedAway: [Date] = []
 
-    /// `mustCheck`: a voice too short to judge counts as not the owner (a "stop" that would end a job; 2026-12-16).
-    private func isOwnerVoice(_ samples: [Float], mustCheck: Bool = false) async -> Bool {
+    /// Whose voice was heard while she works (2026-12-16). A short word ("stop") is still measured: when it matches the
+    /// owner's voice it is theirs, otherwise unsure. No patience here, and the ordinary check's patience is left alone,
+    /// so a television heard while she works never loosens the check on the owner's next request.
+    private func voiceWhileWorking(_ samples: [Float]) async -> VoiceVerdict {
+        guard config.voice.onlyMyVoice, let print = voicePrint, !teachingVoice else { return .owner }
+        let speech = samples.trimmedToSpeech()
+        let long = VoiceCheck.applies(seconds: Double(speech.count) / 16_000, answeringHer: false)
+        guard let e = try? await voiceID.embedding(speech) else { return long ? .owner : .unsure }
+        let d = print.distance(to: e)
+        let verdict: VoiceVerdict = d <= print.limit ? .owner : long ? .other : .unsure
+        try? await log?.record(ActivityEvent(at: Date(), turn: 0, kind: .notice, data: .object([
+            "note": .string("voice check while working: " + (verdict == .owner ? "you" : verdict == .other ? "someone else" : "too short to tell")),
+            "distance": .number(Double((d * 100).rounded() / 100)), "seconds": .number((Double(speech.count) / 1600).rounded() / 10)])))
+        return verdict
+    }
+
+    private func isOwnerVoice(_ samples: [Float]) async -> Bool {
         guard config.voice.onlyMyVoice, let print = voicePrint, !teachingVoice else { return true }
         let speech = samples.trimmedToSpeech()
-        guard VoiceCheck.applies(seconds: Double(speech.count) / 16_000, answeringHer: false) else { return !mustCheck }
-        guard let e = try? await voiceID.embedding(speech) else { return !mustCheck }
+        guard VoiceCheck.applies(seconds: Double(speech.count) / 16_000, answeringHer: false) else { return true }
+        guard let e = try? await voiceID.embedding(speech) else { return true }
         let d = print.distance(to: e)
         // Sound playing beside the owner (reels, music) blurs their voice, so a try that is turned away is
         // followed by a more patient look: the owner is clearly trying to talk (owner, 2026-12-12).

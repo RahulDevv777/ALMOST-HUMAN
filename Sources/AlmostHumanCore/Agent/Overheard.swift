@@ -42,7 +42,8 @@ public final class Overheard: @unchecked Sendable {
     public func pass(_ e: TurnEvent) {
         guard case .text(let t) = e else { return forward(e) }
         let flush: String? = lock.withLock {
-            if decided { return swallowed ? nil : t }
+            // The marker is never said, even after other words.
+            if decided { return swallowed ? nil : t.replacingOccurrences(of: Self.marker, with: "") }
             held += t
             let start = held.trimmingCharacters(in: .whitespacesAndNewlines)
             if start.isEmpty { return nil }

@@ -25,6 +25,9 @@ extension Brain {
     public func unusedSteers() -> [String] { [] }
 }
 
+/// Whose voice something heard while she works was. `unsure`: too little voice to tell.
+public enum VoiceVerdict: Sendable, Equatable { case owner, unsure, other }
+
 /// What the second mic hears goes nowhere until she is listening for a cut-in: it is opened early.
 private final class EarFeed: @unchecked Sendable {
     private let lock = NSLock()
@@ -464,9 +467,9 @@ public final class TurnCoordinator: ObservableObject {
     private var asking = false
     /// Words heard while she worked that the brain couldn't take in: the next request.
     private var heldForLater: [String] = []
-    /// A sure check that it is the owner's voice: false when it can't be told (too short). A "stop" while she works
-    /// cancels the job only on this, so a television saying "wait" can't (BUG-01). nil: `voiceGate` decides.
-    public var ownerConfirmed: (@Sendable ([Float]) async -> Bool)?
+    /// Whose voice it was, heard while she works. A "stop" ends the job only on `.owner`, so a television saying
+    /// "wait" can't (BUG-01); words steer unless `.other`. nil: `voiceGate` decides.
+    public var voiceWhileWorking: (@Sendable ([Float]) async -> VoiceVerdict)?
 
     /// While she works, the second mic listens. The owner's own words steer the task she is on, "stop" stops it, and
     /// other voices, noise and filler are let go while she keeps working. Nothing heard here starts a new request
@@ -495,10 +498,11 @@ public final class TurnCoordinator: ObservableObject {
                         samples = []; hearing = false
                         // The answer to her question is the question's, not steering.
                         if duringQuestion || self.asking { duringQuestion = false; continue listening }
-                        let gate = self.voiceGate
-                        async let mine: Bool = gate?(heard) ?? true
+                        let judge = self.voiceWhileWorking, gate = self.voiceGate
+                        async let verdict: VoiceVerdict = judge != nil ? await judge!(heard) : (await gate?(heard) ?? true) ? .owner : .other
                         let text = (try? await self.transcriber.transcribe(heard)) ?? ""
-                        let isOwner = await mine
+                        let whose = await verdict
+                        let isOwner = whose != .other
                         guard t == self.turnID, !Task.isCancelled else { break listening }
                         // Her own voice coming back through the speakers is not the owner.
                         let what = Interruption.read(text, saying: await self.speech.saying)
@@ -511,11 +515,10 @@ public final class TurnCoordinator: ObservableObject {
                             continue listening
                         }
                         if what == .stop {
-                            if let sure = self.ownerConfirmed, !(await sure(heard)) {
-                                NSLog("[almost-human] heard while working: a stop too short to be sure it was you, carrying on")
+                            if whose != .owner {
+                                NSLog("[almost-human] heard while working: a stop not sure to be you, carrying on")
                                 continue listening
                             }
-                            guard t == self.turnID, !Task.isCancelled else { break listening }
                             NSLog("[almost-human] heard while working: stop")
                             await self.stopTalking()
                             break listening

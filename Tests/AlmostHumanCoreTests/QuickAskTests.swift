@@ -114,3 +114,13 @@ func askingToSeeItDraws(_ s: String) { #expect(DrawAsk.allowed(s, drewBefore: fa
     for _ in 0..<5 { #expect(HearingReport.best(tie)! == (true, false)) }
     #expect(abs(HearingReport.loudness([Float](repeating: 0.1, count: 3200)) + 20) < 0.01)
 }
+
+// The "not for me" marker is never said aloud, even after other words.
+@Test func theNotForMeMarkerIsNeverSaid() {
+    let said = Box<[String]>([])
+    let gate = Overheard { e in if case .text(let t) = e { said.update { $0.append(t) } } }
+    gate.pass(.text("Okay. "))
+    gate.pass(.text("[not for me]"))
+    gate.finish()
+    #expect(!said.get().joined().contains("[not for me]"))
+}

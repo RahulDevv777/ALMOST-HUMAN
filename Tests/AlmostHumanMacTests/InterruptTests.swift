@@ -157,7 +157,7 @@ private let long: [TurnEvent] = [.text(String(repeating: "The first board is qui
 @MainActor @Test func aStopThatMightNotBeTheOwnerLeavesTheJobRunning() async {
     let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
     let (c, mic, out) = make(ear: ear, transcripts: ["do the job", "wait"], brain: brain)
-    c.ownerConfirmed = { _ in false }
+    c.voiceWhileWorking = { _ in .unsure }
     c.summon()
     await waitUntil { mic.starts >= 2 }
     #expect(!brain.cancelled && !out.played.isEmpty && brain.asked == ["do the job"])
@@ -382,4 +382,24 @@ final class Counter: @unchecked Sendable {
     private var n = 0
     var count: Int { lock.withLock { n } }
     func next() -> Int { lock.withLock { n += 1; return n } }
+}
+
+// A short "stop" that matches the owner's voice ends the job; a long remark in another voice never steers it.
+@MainActor @Test func theOwnersShortStopCountsAndAnotherVoiceNeverSteers() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(3))
+    let (c, _, _) = make(ear: ear, transcripts: ["do the job", "stop"], brain: brain)
+    c.voiceWhileWorking = { _ in .owner }
+    c.summon()
+    await waitUntil { brain.cancelled }
+    #expect(brain.cancelled)
+    c.dismiss()
+
+    let ear2 = FakeEar(speaks: true), brain2 = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    brain2.takesSteers = true
+    let (c2, mic2, _) = make(ear: ear2, transcripts: ["find me a laptop", "make it the cheapest one"], brain: brain2)
+    c2.voiceWhileWorking = { _ in .other }
+    c2.summon()
+    await waitUntil { mic2.starts >= 2 }
+    #expect(brain2.steered.isEmpty && !brain2.cancelled)
+    c2.dismiss()
 }
