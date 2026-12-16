@@ -581,6 +581,8 @@ public final class TurnCoordinator: ObservableObject {
             if t == turnID { closeEar(); _ = await earWork?.value }
             return .carryOn
         }
+        // Put away while that was checked: the second mic is not opened again (it stayed on after Right Shift, 2026-12-16).
+        guard t == turnID, !Task.isCancelled else { return .carryOn }
         let (stream, cont) = AsyncStream.makeStream(of: [Float].self)
         earID += 1
         let id = earID, s = session
