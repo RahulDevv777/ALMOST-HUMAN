@@ -75,10 +75,36 @@ public struct MacScreenEdges: ScreenEdges {
             AXUIElementSetMessagingTimeout(app, apple ? 1.0 : 0.25)
             if let bar = attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
                 for item in children(bar as! AXUIElement) { add(item, "menu bar", apple: apple, to: &out) }
+            } else if bundle == "com.apple.MenuBarAgent" {
+                // Since macOS 27 the menu-bar icons (Wi-Fi, battery, sound, other apps') live in MenuBarAgent, which has
+                // no extras menu bar: she read 0 menu-bar icons and couldn't point at Wi-Fi (2026-12-16). Its icons are
+                // found among its children. Only macOS's own count as Apple's, so the log never names other apps.
+                var found = menuItems(app, depth: 4)
+                if found.isEmpty, let bar = attr(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+                    found = menuItems(bar as! AXUIElement, depth: 3)
+                }
+                for item in found {
+                    let id = (attr(item, kAXIdentifierAttribute) as? String) ?? ""
+                    add(item, "menu bar", apple: id.hasPrefix("com.apple."), to: &out)
+                }
+                if found.isEmpty {
+                    NSLog("[almost-human] menu bar: MenuBarAgent shows no icons (roles: %@)", children(app).compactMap { attr($0, kAXRoleAttribute) as? String }.joined(separator: ","))
+                }
             }
             if bundle == "com.apple.dock" {
                 for list in children(app) { for item in children(list) { add(item, "Dock", apple: true, to: &out) } }
             }
+        }
+        return out
+    }
+
+    /// Menu-bar icons below `e`: items of a menu bar, or menu extras, a few levels down.
+    static func menuItems(_ e: AXUIElement, depth: Int) -> [AXUIElement] {
+        guard depth > 0 else { return [] }
+        var out: [AXUIElement] = []
+        for c in children(e) {
+            let role = attr(c, kAXRoleAttribute) as? String, sub = attr(c, kAXSubroleAttribute) as? String
+            if role == "AXMenuBarItem" || sub == "AXMenuExtra" { out.append(c) } else { out += menuItems(c, depth: depth - 1) }
         }
         return out
     }

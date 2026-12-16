@@ -78,6 +78,23 @@ public struct AgentLoop: Sendable {
     }
 
     /// How words said while she works are put to the brain.
+    /// What a step sends: only the newest screen read is whole. Older reads of the screen (`operate`, `inspect`,
+    /// `look`) are out of date, and each one is thousands of words: a long Safari task grew from 12,000 to 65,000
+    /// words in 90 s and one step took 26 s (2026-12-16). What was done stays; the old view is cut.
+    static let screenTools: Set<String> = ["operate", "inspect", "look"]
+    static func oldScreensCut(_ messages: [ChatMessage]) -> [ChatMessage] {
+        guard let newest = messages.lastIndex(where: { $0.role == .tool && screenTools.contains($0.toolName ?? "") }) else { return messages }
+        return messages.enumerated().map { i, m in
+            guard i < newest, m.role == .tool, screenTools.contains(m.toolName ?? "") else { return m }
+            var text = m.text
+            if let r = text.range(of: "Now showing:") { text = String(text[..<r.lowerBound]) }
+            if text.count > 400 { text = String(text.prefix(400)) + " …" }
+            var copy = m
+            copy.parts = [.text(text + "[an older view of the screen, cut: the newest one is further down]")]
+            return copy
+        }
+    }
+
     static func steerNote(_ words: [String]) -> String {
         let said = words.map { "«\($0.prefix(300))»" }.joined(separator: " then ")
         return "(While you were working, the owner said: \(said). If it changes or adds to what you are doing, follow it now and carry on from where you are, without starting over or redoing what is done. If it wasn't meant for you, ignore it and carry on with the task; don't mention it and don't reply with \(Overheard.marker).)"
@@ -146,7 +163,7 @@ public struct AgentLoop: Sendable {
                 guard i < candidates.count else { return failed("No model is ready. Add a key in Settings, under Brain.") }
                 let ref = candidates[i]
                 guard let model = client(ref) else { i += 1; continue }
-                let request = ModelRequest(model: ref.model, system: system, messages: history + new, tools: declarations,
+                let request = ModelRequest(model: ref.model, system: system, messages: history + Self.oldScreensCut(new), tools: declarations,
                                            reasoning: effort)
                 let limit = limits.stepTimeout
                 let hasBackup = candidates.dropFirst(i + 1).contains { client($0) != nil }
@@ -168,7 +185,7 @@ public struct AgentLoop: Sendable {
                     if let hedgeTo, let hedge = limits.hedgeAfter, let other = client(hedgeTo) {
                         await withTaskCancellationHandler { await a.waitForStart(upTo: hedge) } onCancel: { a.cancel() }
                         if !a.started && !a.isOver && !Task.isCancelled {
-                            let b = Racer(ref: hedgeTo, model: other, request: ModelRequest(model: hedgeTo.model, system: system, messages: history + new,
+                            let b = Racer(ref: hedgeTo, model: other, request: ModelRequest(model: hedgeTo.model, system: system, messages: history + Self.oldScreensCut(new),
                                                                                          tools: declarations, reasoning: effort),
                                           onText: { onEvent(.text($0)) })
                             racers.append(b)

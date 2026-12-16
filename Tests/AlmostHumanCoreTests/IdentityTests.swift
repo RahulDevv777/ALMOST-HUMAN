@@ -38,3 +38,11 @@ import Testing
 @Test func wordsInANameDropPunctuation() {
     #expect(Called.words("Mr. Wick") == ["mr", "wick"] && Called.words("  Kai!! ").elementsEqual(["kai"]))
 }
+
+/// A web search task is researched quickly first and then shown, not clicked through a site step by step (2026-12-16:
+/// "find the cheapest laptop" took 13 steps).
+@Test func webFindingIsResearchedFirstThenShown() {
+    let p = Persona.systemPrompt(PersonaSettings(), ownerName: "Sam", platform: "", voice: true)
+    #expect(p.contains("not by clicking through a site one step at a time"))
+    #expect(p.contains("open the best result in Safari"))
+}

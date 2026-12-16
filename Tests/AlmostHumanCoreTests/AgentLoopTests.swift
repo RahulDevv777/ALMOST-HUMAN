@@ -802,3 +802,22 @@ final class LateWordsModel: ModelClient, @unchecked Sendable {
     let out = await run(l)
     #expect(out.finalText == "other" && sameSvc.calls == 0)
 }
+
+/// A long task on a web page: each step reads the screen again. Only the newest view goes to the brain whole; older
+/// ones keep what was done and lose the old view (2026-12-16: 12,000 → 65,000 words in 90 s, one step 26 s).
+@Test func onlyTheNewestScreenReadIsSentWhole() {
+    let big = String(repeating: "Link \"laptop\" ", count: 500)
+    let msgs: [ChatMessage] = [
+        .user("Find the cheapest laptop"),
+        .toolResult(callID: "1", name: "operate", result: ToolResult(status: .ok, text: "In Safari: clicked \"Laptops\".\nNow showing:\n" + big)),
+        .toolResult(callID: "2", name: "read_page", result: ToolResult(status: .ok, text: big)),
+        .toolResult(callID: "3", name: "inspect", result: ToolResult(status: .ok, text: "Now showing:\n" + big + "NEWEST")),
+    ]
+    let sent = AgentLoop.oldScreensCut(msgs)
+    #expect(sent[1].text.contains("clicked \"Laptops\""))       // what was done stays
+    #expect(!sent[1].text.contains("Now showing"))             // the old view is cut
+    #expect(sent[1].text.count < 600)
+    #expect(sent[2] == msgs[2])                                // a page read is not a screen view: kept
+    #expect(sent[3] == msgs[3])                                // the newest view is whole
+    #expect(AgentLoop.oldScreensCut(Array(msgs.prefix(1))) == Array(msgs.prefix(1)))
+}
