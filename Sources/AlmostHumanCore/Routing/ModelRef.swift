@@ -25,7 +25,9 @@ public struct ModelRef: Hashable, Codable, Sendable, CustomStringConvertible {
     }
 }
 
-public enum Slot: String, Codable, Sendable { case main, small }
+/// `background`: watches, scheduled jobs and helpers, nobody waiting. They go to a brain on another service first, so
+/// they never use up the allowance the owner's own requests need (owner's idea, 2026-12-16: a third brain).
+public enum Slot: String, Codable, Sendable { case main, small, background }
 
 /// Which models Almost Human thinks with. `main` is the cloud brain; `fallbacks` take over when it is busy;
 /// `small` does tiny side jobs; `local` becomes the main brain only while `localMode` is on.

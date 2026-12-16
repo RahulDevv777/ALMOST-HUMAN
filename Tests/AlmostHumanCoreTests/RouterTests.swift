@@ -55,3 +55,25 @@ final class Clock: @unchecked Sendable {
     let r = await ModelProbe.run(m, model: "x")
     #expect(!r.toolCalls && !r.images && r.error != nil)
 }
+
+// A third brain (owner's idea, 2026-12-16): background work goes to a brain on another service first, so watches and
+// jobs never use up the allowance the owner's own requests need. With no such brain, nothing changes.
+@Test func backgroundWorkGoesToAnotherServiceFirst() async {
+    let a = ModelRef("nvidia:a")!, b = ModelRef("nvidia:b")!, g = ModelRef("gemini:g")!
+    #expect(await Router(config: RoutingConfig(main: a, fallbacks: [b, g])).candidates(for: .background) == [g, a, b])
+    #expect(await Router(config: RoutingConfig(main: a, fallbacks: [b, g])).candidates(for: .main) == [a, b, g])
+    #expect(await Router(config: RoutingConfig(main: a, fallbacks: [b])).candidates(for: .background) == [a, b])
+}
+
+// A Google key next to an NVIDIA brain becomes her third brain, without changing the first two.
+@Test func aKeyForAnotherServiceAddsAThirdBrain() {
+    var c = RoutingConfig(main: ModelRef("nvidia:minimaxai/minimax-m3.1-flash"), fallbacks: [ModelRef("nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b")!])
+    c.settle(keyed: ["nvidia"])
+    #expect(c.fallbacks.count == 1)
+    c.settle(keyed: ["nvidia", "gemini"])
+    #expect(c.main?.provider == "nvidia" && c.fallbacks.map(\.provider) == ["nvidia", "gemini"])
+    c.settle(keyed: ["nvidia", "gemini"])
+    #expect(c.fallbacks.count == 2)
+    c.settle(keyed: ["nvidia"])
+    #expect(c.fallbacks.map(\.provider) == ["nvidia"])
+}

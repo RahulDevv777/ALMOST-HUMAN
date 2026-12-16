@@ -152,8 +152,10 @@ public struct AgentLoop: Sendable {
                 let hasBackup = candidates.dropFirst(i + 1).contains { client($0) != nil }
                 // A brain silent after `hedgeAfter` gets company: the next one is asked too, and whichever starts first
                 // answers (owner's OK, 2026-12-16: a silent first brain cost 4 s seven times in ten requests).
+                // A brain on another service first: when one service is busy, its other brains usually are too.
+                let later = candidates.dropFirst(i + 1).filter { client($0) != nil }
                 let hedgeTo: ModelRef? = hasBackup && !wentBack && limits.hedgeAfter != nil
-                    ? candidates.dropFirst(i + 1).first(where: { client($0) != nil }) : nil
+                    ? (later.first { $0.provider != ref.provider } ?? later.first) : nil
                 let early: Duration? = hasBackup && !wentBack && hedgeTo == nil ? min(limits.firstWordTimeout, limit) : nil
                 var current = ref
                 var got = StepSoFar()

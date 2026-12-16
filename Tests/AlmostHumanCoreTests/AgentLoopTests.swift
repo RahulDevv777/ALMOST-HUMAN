@@ -788,3 +788,17 @@ final class LateWordsModel: ModelClient, @unchecked Sendable {
     #expect(sent.map(\.role) == [.user])
     #expect(sent[0].text.hasPrefix("find a laptop") && sent[0].text.contains("under 50,000"))
 }
+
+// A third brain (owner's idea, 2026-12-16): when the first brain is slow, the one on another service is asked, not
+// another brain on the same busy service.
+@Test func aSlowBrainIsJoinedByOneOnAnotherService() async {
+    let main = ModelRef("nvidia:a")!, same = ModelRef("nvidia:b")!, other = ModelRef("gemini:c")!
+    let slow = LateModel(after: .seconds(3), words: "slow"), sameSvc = LateModel(after: .milliseconds(10), words: "same"),
+        otherSvc = LateModel(after: .milliseconds(10), words: "other")
+    var limits = LoopLimits(); limits.stepTimeout = .seconds(10); limits.hedgeAfter = .milliseconds(200)
+    let l = AgentLoop(router: Router(config: RoutingConfig(main: main, fallbacks: [same, other])),
+                      client: { $0 == main ? slow : $0 == same ? sameSvc : otherSvc }, registry: ToolRegistry([]),
+                      gate: { SafetyGate(settings: SafetySettings()) }, confirmer: FakeConfirmer(answer: true), limits: limits)
+    let out = await run(l)
+    #expect(out.finalText == "other" && sameSvc.calls == 0)
+}

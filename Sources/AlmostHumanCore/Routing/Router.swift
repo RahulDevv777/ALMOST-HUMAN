@@ -28,6 +28,10 @@ public actor Router {
         // only while the owner has switched to it.
         case .main: order = config.localMode && config.local != nil ? [config.local] : [config.main] + config.fallbacks
         case .small: order = config.localMode && config.local != nil ? [config.local] : [config.small, config.main] + config.fallbacks
+        case .background:
+            let all = [config.main] + config.fallbacks
+            let elsewhere = all.filter { $0 != nil && $0?.provider != config.main?.provider }
+            order = config.localMode && config.local != nil ? [config.local] : elsewhere + all
         }
         var seen = Set<ModelRef>(), list: [ModelRef] = []
         for case let r? in order where seen.insert(r).inserted { list.append(r) }

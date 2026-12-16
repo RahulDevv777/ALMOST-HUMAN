@@ -181,7 +181,7 @@ public enum AgentWorker {
         let first = making ? make : organizing ? tidy : research
         let out: TurnOutcome? = await withTaskGroup(of: TurnOutcome?.self) { g in
             g.addTask {
-                await loop.run(system: system, history: [], user: .user(first), turn: 0, beforeStep: hold, onEvent: { e in
+                await loop.run(system: system, history: [], user: .user(first), slot: .background, turn: 0, beforeStep: hold, onEvent: { e in
                     if case .toolStarted(_, let name) = e { step(doing(name)) }
                 })
             }

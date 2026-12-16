@@ -36,7 +36,7 @@ struct BrainsTab: View {
                         Text(model.config.routing.localMode ? "Offline (on this Mac)" : model.config.routing.main?.description ?? "No brain yet. Add a key below.")
                         Text(model.config.routing.localMode
                              ? "Simpler and slower, but private and works without internet. It can't look at your screen."
-                             : "The main brain, with the offline one as the last backup.")
+                             : "The main brain. \(model.config.routing.fallbacks.isEmpty ? "No backup yet." : "Backups: " + model.config.routing.fallbacks.map(\.description).joined(separator: ", ") + ".") The offline one is used only when you switch to it.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

@@ -10,9 +10,16 @@ extension RoutingConfig {
     public mutating func settle(keyed: Set<String>) {
         func lost(_ r: ModelRef) -> Bool { !keyed.contains(r.provider) && Self.starters.contains { $0.provider == r.provider } }
         fallbacks.removeAll(where: lost)
-        if let main, !lost(main) { return }
-        guard let s = Self.starters.first(where: { keyed.contains($0.provider) }) else { main = nil; return }
-        main = ModelRef(s.main)
-        if let b = s.backup.flatMap({ ModelRef($0) }), !fallbacks.contains(b) { fallbacks.insert(b, at: 0) }
+        if main == nil || lost(main!) {
+            guard let s = Self.starters.first(where: { keyed.contains($0.provider) }) else { main = nil; return }
+            main = ModelRef(s.main)
+            if let b = s.backup.flatMap({ ModelRef($0) }), !fallbacks.contains(b) { fallbacks.insert(b, at: 0) }
+        }
+        // A key for another service makes it a third brain: her watches and jobs go to it, and it is asked when the
+        // first service is slow (owner's idea, 2026-12-16).
+        for s in Self.starters where keyed.contains(s.provider) {
+            let used = ([main] + fallbacks).contains { $0?.provider == s.provider }
+            if !used, let m = ModelRef(s.main) { fallbacks.append(m) }
+        }
     }
 }
