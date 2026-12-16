@@ -163,3 +163,14 @@ func aMenuBarIconIsRinged(_ json: String) async throws {
     #expect(!RingGroup.stale(drawnAt: t, now: t.addingTimeInterval(1)))
     #expect(RingGroup.stale(drawnAt: t, now: t.addingTimeInterval(5)))
 }
+
+// The pointer (owner, 2026-12-16): quick, curved, and its tip is where it points.
+@Test func thePointerGlidesQuicklyOnACurve() {
+    #expect(PointerPath.duration(distance: 0) >= 0.18 && PointerPath.duration(distance: 5000) <= 0.36)
+    #expect(PointerPath.ease(0) == 0 && PointerPath.ease(1) == 1 && PointerPath.ease(0.5) == 0.5)
+    let a = CGPoint(x: 0, y: 0), b = CGPoint(x: 400, y: 0), c = PointerPath.bend(from: a, to: b)
+    #expect(PointerPath.point(from: a, bend: c, to: b, t: 0) == a && PointerPath.point(from: a, bend: c, to: b, t: 1) == b)
+    #expect(PointerPath.point(from: a, bend: c, to: b, t: 0.5).y != 0)   // not a straight robot line
+    let box = PointerPath.shape().boundingBoxOfPath
+    #expect(box.minX >= 2 && box.maxY <= 32 && box.contains(CGPoint(x: PointerPath.tip.x + 1, y: PointerPath.tip.y - 2)))
+}

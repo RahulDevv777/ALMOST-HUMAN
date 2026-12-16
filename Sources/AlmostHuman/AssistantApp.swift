@@ -120,11 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.board.clip = { [speech = m.speechQueue] in await speech.clip }
         m.board.note = { [weak m] in m?.boardNote($0) }
         if BoardPictures.enabled { m.board.pictures = m.boardPictures }
-        // Her hand on the screen: a dot that glides to what she is about to click.
-        let hand = HandPanel()
+        // Her pointer: it glides out from under the notch to what she is about to click (owner, 2026-12-16).
         HandMarker.show = { [weak m] r in
             guard await MainActor.run(body: { m?.config.voice.showHand ?? false }) else { return }
-            await hand.touch(r)
+            await PointerPanel.shared.touch(r)
         }
         // The picture library is read in the background now, so the first drawing doesn't wait for it.
         Task.detached(priority: .utility) { _ = SketchLibrary.shared }

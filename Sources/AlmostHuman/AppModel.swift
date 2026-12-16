@@ -65,7 +65,7 @@ final class AppModel: ObservableObject {
     private(set) var phone: PhoneModel?
     private var phoneOnCall = false
     let screen = MacScreen()
-    private let ring = RingPanel()
+    private let ring = PointerPanel.shared
     let cards = CardPanel()
     let board = SketchBoard()
     private let transport = URLSessionTransport()
