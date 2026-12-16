@@ -46,3 +46,12 @@ import Testing
     #expect(p.contains("not by clicking through a site one step at a time"))
     #expect(p.contains("open the best result in Safari"))
 }
+
+/// Speech-to-text mishears; a spoken request is read for what it sounds like and fits (2026-12-16: "1 TB" came as
+/// "one TV" and she searched for TVs).
+@Test func aMisheardWordIsReadForWhatFits() {
+    let spoken = Persona.systemPrompt(PersonaSettings(), ownerName: "Sam", platform: "", voice: true)
+    #expect(spoken.contains("sometimes mishears a word"))
+    #expect(spoken.contains("1 TB SSD"))
+    #expect(!Persona.systemPrompt(PersonaSettings(), ownerName: "Sam", platform: "", voice: false).contains("mishears"))
+}

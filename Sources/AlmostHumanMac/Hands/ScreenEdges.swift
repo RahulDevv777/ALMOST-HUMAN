@@ -69,37 +69,43 @@ public struct MacScreenEdges: ScreenEdges {
         return await Task.detached { Self.read(apps) }.value
     }
 
+    /// Where macOS keeps its own menu-bar icons.
+    static let hosts: Set<String> = ["com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"]
+
     private static func read(_ apps: [(pid_t, String)]) -> [EdgeItem] {
         guard AXIsProcessTrusted() else { return [] }
-        var out: [EdgeItem] = []
+        var out: [EdgeItem] = [], notes: [String] = []
+        defer { lock.withLock { agentNote = notes.joined(separator: "; ") } }
         for (pid, bundle) in apps {
             let app = AXUIElementCreateApplication(pid)
             let apple = bundle.hasPrefix("com.apple.")
             // macOS's own icons get longer: Control Center may be slow to answer while busy.
             AXUIElementSetMessagingTimeout(app, apple ? 1.0 : 0.25)
-            if let bar = attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-                for item in children(bar as! AXUIElement) { add(item, "menu bar", apple: apple, to: &out) }
-            } else if bundle == "com.apple.MenuBarAgent" {
-                // Since macOS 27 the menu-bar icons (Wi-Fi, battery, sound, other apps') live in MenuBarAgent, which has
-                // no extras menu bar: she read 0 menu-bar icons and couldn't point at Wi-Fi (2026-12-16). Its icons are
-                // found among its children. Only macOS's own count as Apple's, so the log never names other apps.
-                var found = menuItems(app, depth: 4)
-                if found.isEmpty, let bar = attr(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-                    found = menuItems(bar as! AXUIElement, depth: 3)
-                }
+            var extras: [AXUIElement] = []
+            if let bar = attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() { extras = children(bar as! AXUIElement) }
+            if hosts.contains(bundle) {
+                // macOS's own menu-bar icons (Wi-Fi, battery, sound, the clock). On macOS 27 they moved: MenuBarAgent
+                // owns the bar, and Control Center's extras bar no longer held Wi-Fi, so she read only Siri and Spotlight
+                // and couldn't point at Wi-Fi (2026-12-16, twice). Here every place they can be is searched: the extras
+                // bar, the app's own children and its menu bar, a few levels down.
+                var found = extras + menuItems(app, depth: 4)
+                if let bar = attr(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() { found += menuItems(bar as! AXUIElement, depth: 3) }
+                var kept = 0, frameless: [String] = []
                 for item in found {
                     let id = (attr(item, kAXIdentifierAttribute) as? String) ?? ""
-                    add(item, "menu bar", apple: id.hasPrefix("com.apple."), to: &out)
-                }
-                // For the activity log (NSLog lines vanish within hours): roles and macOS ids only, never other apps' names.
-                let roles = found.isEmpty
-                    ? children(app).compactMap { attr($0, kAXRoleAttribute) as? String }
-                    : found.map { e in
-                        let id = (attr(e, kAXIdentifierAttribute) as? String) ?? ""
-                        return [(attr(e, kAXSubroleAttribute) as? String) ?? (attr(e, kAXRoleAttribute) as? String) ?? "?",
-                                id.hasPrefix("com.apple.") ? String(id.split(separator: ".").last ?? "") : "app"].joined(separator: ":")
+                    let before = out.count
+                    add(item, "menu bar", apple: bundle != "com.apple.MenuBarAgent" || id.hasPrefix("com.apple."), to: &out)
+                    let placed = frame(item).map { $0.width > 0 && $0.height > 0 } ?? false
+                    if out.count > before { kept += 1 } else if !placed, id.hasPrefix("com.apple.") || bundle != "com.apple.MenuBarAgent" {
+                        frameless.append(id.isEmpty ? ((attr(item, kAXDescriptionAttribute) as? String) ?? "?") : String(id.split(separator: ".").last ?? ""))
                     }
-                lock.withLock { agentNote = "MenuBarAgent: \(found.count) icons [\(roles.prefix(12).joined(separator: ","))]" }
+                }
+                // For the activity log (NSLog lines vanish within hours): counts, roles and macOS's own names only.
+                let short = bundle.split(separator: ".").last.map(String.init) ?? bundle
+                let roles = children(app).compactMap { attr($0, kAXRoleAttribute) as? String }.prefix(6).joined(separator: ",")
+                notes.append("\(short): \(extras.count) extras, \(found.count) found, \(kept) drawn" + (frameless.isEmpty ? "" : ", no place: \(frameless.prefix(8).joined(separator: ","))") + " [\(roles)]")
+            } else {
+                for item in extras { add(item, "menu bar", apple: apple, to: &out) }
             }
             if bundle == "com.apple.dock" {
                 for list in children(app) { for item in children(list) { add(item, "Dock", apple: true, to: &out) } }
@@ -123,7 +129,8 @@ public struct MacScreenEdges: ScreenEdges {
         let clean = { (s: String) in s.replacingOccurrences(of: "\u{2011}", with: "-").trimmingCharacters(in: .whitespaces) }
         var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].compactMap { attr(e, $0) as? String }.map(clean).filter { !$0.isEmpty }
         if let id = attr(e, kAXIdentifierAttribute) as? String, let last = id.split(separator: ".").last { names.append(String(last)) }
-        guard let first = names.first, let frame = frame(e), frame.width > 0, frame.height > 0 else { return }
+        guard let first = names.first, let frame = frame(e), frame.width > 0, frame.height > 0,
+              !out.contains(where: { $0.frame == frame && $0.text == first }) else { return }
         out.append(EdgeItem(place: place, text: first, frame: frame, also: Array(names.dropFirst()), apple: apple))
     }
 
