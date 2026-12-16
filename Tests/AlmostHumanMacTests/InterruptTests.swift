@@ -61,7 +61,7 @@ private let long: [TurnEvent] = [.text(String(repeating: "The first board is qui
     for noise in ["", "um", "-", "Japan", "thank you", "the first board is quiet", "(music)", "[BLANK_AUDIO]"] {
         #expect(Interruption.read(noise, saying: said) == .carryOn, "\(noise)")
     }
-    for halt in ["stop", "Wait.", "hold on", "Almost Human, stop"] { #expect(Interruption.read(halt, saying: said) == .stop, "\(halt)") }
+    for halt in ["stop", "Wait.", "hold on", "Almost Human, stop", "cancel", "Cancel that."] { #expect(Interruption.read(halt, saying: said) == .stop, "\(halt)") }
     #expect(Interruption.read("compare it with the second one", saying: said) == .words("compare it with the second one"))
     #expect(Interruption.read("is it cheaper than mine", saying: said) == .words("is it cheaper than mine"))
 }
@@ -127,16 +127,91 @@ private let long: [TurnEvent] = [.text(String(repeating: "The first board is qui
     #expect(c.state == .hidden && !ear.on && mic.starts == before)
 }
 
-// Owner's OK 2026-12-14: opened while she thinks, because opening it restarts the speakers. What it hears then
-// still can't stop the job (BUG-01).
-@MainActor @Test func theSecondMicOpensWhileSheThinksButHearsNothing() async {
+// Owner's OK 2026-12-14: opened while she thinks, because opening it restarts the speakers. Rewritten 2026-12-16 on
+// the owner's "start" (steering like Skydive): what it hears while she works is no longer thrown away. A one-word
+// sound still can't stop the job (BUG-01).
+@MainActor @Test func theSecondMicOpensWhileSheThinksAndAStrayWordIsLetGo() async {
     let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
-    let (c, mic, out) = make(ear: ear, transcripts: ["do the job", "stop"], brain: brain)
+    let (c, mic, out) = make(ear: ear, transcripts: ["do the job", "Japan"], brain: brain)
     c.summon()
     await waitUntil { ear.on }
     #expect(c.state == .thinking)
     await waitUntil { mic.starts >= 2 }
-    #expect(brain.asked == ["do the job"] && out.paused == 0 && !out.played.isEmpty && !ear.on)
+    #expect(brain.asked == ["do the job"] && out.paused == 0 && !out.played.isEmpty && !ear.on && !brain.cancelled)
+}
+
+// Owner's "start", 2026-12-16: "stop" while she works stops the job, as Right Shift would.
+@MainActor @Test func stopWhileSheWorksStopsTheJob() async {
+    for word in ["stop", "cancel"] {
+        let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(3))
+        let (c, _, _) = make(ear: ear, transcripts: ["do the job", word], brain: brain)
+        c.summon()
+        await waitUntil { brain.cancelled }
+        #expect(brain.cancelled, "\(word)")
+        #expect(brain.asked == ["do the job"], "\(word)")
+        c.dismiss()
+    }
+}
+
+// BUG-01: a stop too short to tell whose voice it is (a television's "wait") never ends a job.
+@MainActor @Test func aStopThatMightNotBeTheOwnerLeavesTheJobRunning() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    let (c, mic, out) = make(ear: ear, transcripts: ["do the job", "wait"], brain: brain)
+    c.ownerConfirmed = { _ in false }
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(!brain.cancelled && !out.played.isEmpty && brain.asked == ["do the job"])
+}
+
+// The owner's words while she works go into the job, not a second request.
+@MainActor @Test func theOwnersWordsWhileSheWorksSteerTheJob() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    brain.takesSteers = true
+    let (c, mic, _) = make(ear: ear, transcripts: ["find me a laptop", "make it the cheapest one"], brain: brain)
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(brain.steered == ["make it the cheapest one"])
+    #expect(brain.asked == ["find me a laptop"] && !brain.cancelled)
+    c.dismiss()
+}
+
+// Another voice (a friend, the TV) is let go while she keeps working.
+@MainActor @Test func anotherVoiceWhileSheWorksIsLetGo() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    brain.takesSteers = true
+    let (c, mic, _) = make(ear: ear, transcripts: ["find me a laptop", "did you see the match yesterday"], brain: brain)
+    // The owner asks; then someone else talks.
+    let checks = Counter()
+    c.voiceGate = { _ in checks.next() == 1 }
+    c.summon()
+    await waitUntil { mic.starts >= 2 }
+    #expect(checks.count >= 2)
+    #expect(brain.steered.isEmpty && brain.asked == ["find me a laptop"] && !brain.cancelled)
+    c.dismiss()
+}
+
+// Words she couldn't take in before the job ended are the next request, once.
+@MainActor @Test func wordsTooLateForTheJobAreTheNextRequestOnce() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    brain.takesSteers = true
+    brain.leftover = ["and add milk too"]
+    let (c, _, _) = make(ear: ear, transcripts: ["make a shopping list", "and add milk too"], brain: brain, utterances: 2)
+    c.summon()
+    await waitUntil { brain.asked.count >= 2 }
+    try? await Task.sleep(for: .milliseconds(800))
+    #expect(brain.asked == ["make a shopping list", "and add milk too"])
+    c.dismiss()
+}
+
+// A brain that can't take words mid-task (not the real one) still gets them, as the next request.
+@MainActor @Test func wordsABrainCantTakeMidTaskComeNext() async {
+    let ear = FakeEar(speaks: true), brain = FakeBrain(events: [.text("On it. ")], delay: .seconds(1))
+    let (c, _, _) = make(ear: ear, transcripts: ["make a shopping list", "and add milk too"], brain: brain, utterances: 2)
+    c.summon()
+    await waitUntil { brain.asked.count >= 2 }
+    try? await Task.sleep(for: .milliseconds(800))
+    #expect(brain.asked == ["make a shopping list", "and add milk too"])
+    c.dismiss()
 }
 
 @MainActor @Test func sheNeverStartsTalkingWhileTheSecondMicIsStillOpening() async {
@@ -300,4 +375,11 @@ private final class FirstVoiceOnly: @unchecked Sendable {
     #expect(brain.asked == ["tell me"])
     #expect(out.resumed >= 1)
     c.dismiss()
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var count: Int { lock.withLock { n } }
+    func next() -> Int { lock.withLock { n += 1; return n } }
 }

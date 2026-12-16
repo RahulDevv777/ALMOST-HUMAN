@@ -10,7 +10,7 @@ public enum Interruption: Equatable, Sendable {
     /// A real remark: she drops the rest and answers it.
     case words(String)
 
-    private static let halts: Set<String> = ["stop", "stop it", "stop talking", "wait", "wait wait", "hold on", "hang on", "pause", "enough", "one second", "be quiet"]
+    private static let halts: Set<String> = ["stop", "stop it", "stop talking", "wait", "wait wait", "hold on", "hang on", "pause", "enough", "one second", "be quiet", "cancel", "cancel that", "cancel it"]
     private static let noise: Set<String> = ["thank you", "thanks for watching", "thank you for watching", "thank you very much"]
 
     public static func read(_ heard: String, saying: String) -> Interruption {

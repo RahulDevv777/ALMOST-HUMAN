@@ -757,3 +757,34 @@ final class LateWordsModel: ModelClient, @unchecked Sendable {
     #expect(JobRunner.limits(budget: .seconds(280)).hedgeAfter == nil)
     #expect(AgentWorker.limits.hedgeAfter == nil)
 }
+
+// Owner's "start", 2026-12-16 (steering like Skydive): words said while she works reach the brain at the start of her
+// next step, after the tool's answer (never between a call and its answer), and only once.
+@Test func wordsSaidWhileSheWorksReachTheNextStepOnce() async {
+    let m = ScriptedModel(steps: [[call("c1", "echo", .object(["v": .string("x")]))], [.success(.text("Done"))]])
+    let inbox = Box<[String]>([])
+    let echo = tool("echo", schema: .object(["v": .string()], required: ["v"])) { _ in
+        inbox.update { $0.append("make it the cheapest one") }
+        return .ok("x")
+    }
+    let (l, _, _) = loop([ref: m], tools: [echo])
+    let out = await l.run(system: "sys", history: [], user: .user("find a laptop"), turn: 1,
+                          steers: { var taken: [String] = []; inbox.update { taken = $0; $0 = [] }; return taken }) { _ in }
+    #expect(out.status == .completed && out.finalText == "Done")
+    let second = m.requests[1].messages
+    #expect(second.map(\.role) == [.user, .assistant, .tool, .user])
+    #expect(second.last?.text.contains("make it the cheapest one") == true)
+    #expect(m.requests[1].messages.filter { $0.text.contains("cheapest") }.count == 1)
+}
+
+// Before her first step they join the request itself: two user messages in a row are refused by some brains.
+@Test func wordsBeforeTheFirstStepJoinTheRequest() async {
+    let m = ScriptedModel(steps: [[.success(.text("Okay"))]])
+    let (l, _, _) = loop([ref: m], tools: [])
+    let once = Box<Bool>(false)
+    _ = await l.run(system: "sys", history: [], user: .user("find a laptop"), turn: 1,
+                    steers: { var first = false; once.update { first = !$0; $0 = true }; return first ? ["under 50,000"] : [] }) { _ in }
+    let sent = m.requests[0].messages
+    #expect(sent.map(\.role) == [.user])
+    #expect(sent[0].text.hasPrefix("find a laptop") && sent[0].text.contains("under 50,000"))
+}

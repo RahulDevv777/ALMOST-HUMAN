@@ -83,11 +83,17 @@ public enum HearingReport {
     /// The way of listening with the fewest wrong words over every place: (cleanup, hints).
     public static func best(_ readings: [HearingReading]) -> (cleanup: Bool, hints: Bool)? {
         let ls = lines(readings)
-        var sums: [String: (Int, Int)] = [:]
-        for l in ls { let k = "\(l.cleanup)-\(l.hints)"; let s = sums[k] ?? (0, 0); sums[k] = (s.0 + l.tally.wrong, s.1 + l.tally.total) }
-        guard let pick = sums.min(by: { Double($0.value.0) / Double(max($0.value.1, 1)) < Double($1.value.0) / Double(max($1.value.1, 1)) }) else { return nil }
-        let parts = pick.key.split(separator: "-")
-        return (parts[0] == "true", parts[1] == "true")
+        guard !ls.isEmpty else { return nil }
+        // A tie keeps what she has now (noise removal on, no hints): change only for fewer wrong words.
+        let ways: [(cleanup: Bool, hints: Bool)] = [(true, false), (true, true), (false, false), (false, true)]
+        var bestWay: (cleanup: Bool, hints: Bool)?, bestRate = Double.infinity
+        for w in ways {
+            let these = ls.filter { $0.cleanup == w.cleanup && $0.hints == w.hints }
+            guard !these.isEmpty else { continue }
+            let rate = Double(these.map(\.tally.wrong).reduce(0, +)) / Double(max(these.map(\.tally.total).reduce(0, +), 1))
+            if rate < bestRate { bestRate = rate; bestWay = w }
+        }
+        return bestWay
     }
 
     /// Decibels below full scale of the loudest tenth of a second: how strongly the voice reached the mic.

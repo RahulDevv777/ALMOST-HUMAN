@@ -77,11 +77,21 @@ public struct AgentLoop: Sendable {
         self.confirmer = confirmer; self.log = log; self.limits = limits
     }
 
+    /// How words said while she works are put to the brain.
+    static func steerNote(_ words: [String]) -> String {
+        let said = words.map { "«\($0.prefix(300))»" }.joined(separator: " then ")
+        return "(While you were working, the owner said: \(said). If it changes or adds to what you are doing, follow it now and carry on from where you are, without starting over or redoing what is done. If it wasn't meant for you, ignore it and carry on with the task; don't mention it and don't reply with \(Overheard.marker).)"
+    }
+
     public func run(system: String, history: [ChatMessage], user: ChatMessage, slot: Slot = .main, turn: Int,
                     sendsAsk: @escaping @Sendable () async -> Bool = { false },
                     beforeStep: @escaping @Sendable () async -> Void = {},
+                    steers: @escaping @Sendable () -> [String] = { [] },
                     onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
         var new: [ChatMessage] = [user]
+        // What the owner said while she worked, taken in at the start of a step, never between a tool call and its
+        // answer (owner's "start", 2026-12-16: steering like Skydive).
+        var waitingSteers: [String] = []
         let candidates = await router.candidates(for: slot)
         var i = 0
         var seen: [String: Int] = [:]
@@ -118,6 +128,18 @@ public struct AgentLoop: Sendable {
             await beforeStep()
             waited += clock.now - waitedFrom
             if Task.isCancelled { return stopped("Stopped.") }
+            let steered = waitingSteers + steers()
+            waitingSteers = []
+            if !steered.isEmpty {
+                let note = Self.steerNote(steered)
+                // Merged into a user message just before, so two never follow each other.
+                if let last = new.last, last.role == .user, case .text(let t)? = last.parts.first {
+                    new[new.count - 1] = ChatMessage(role: .user, parts: [.text(t + "\n" + note)] + last.parts.dropFirst())
+                } else {
+                    new.append(.user(note))
+                }
+                try? await log?.record(ActivityEvent(at: Date(), turn: turn, kind: .notice, data: .object(["note": .string("steered while working")])))
+            }
             // One model step. A model that fails before saying anything hands over to the next one.
             var text = "", calls: [ToolCall] = []
             while true {
@@ -296,9 +318,11 @@ public struct AgentLoop: Sendable {
             }
             for (c, r) in zip(calls, results) { new.append(.toolResult(callID: c.id, name: c.name, result: r)) }
             if Task.isCancelled { return stopped("Stopped.") }
+            // Said while that ran: the brain hears it before she reports.
+            waitingSteers += steers()
             // It worked, plainly, and she had already said what she'd report: no second trip to the brain (owner,
             // 2026-12-16: faster without giving anything up). Anything else goes back to the brain as before.
-            if !declined, held == nil, let line = Self.report(calls, results, risk: { c in
+            if !declined, held == nil, waitingSteers.isEmpty, let line = Self.report(calls, results, risk: { c in
                 if case .ready(_, _, let risk) = prepare(c) { return risk }
                 return nil
             }) {

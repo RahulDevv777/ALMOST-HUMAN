@@ -114,6 +114,15 @@ final class FakeBrain: Brain, @unchecked Sendable {
     var cutOff: [String] { lock.withLock { cuts } }
     func cutIn(during saying: String) { lock.withLock { cuts.append(saying) } }
 
+    /// Steering: off unless a test turns it on, like a brain that can't take words mid-task.
+    var takesSteers = false
+    private var steers: [String] = []
+    var steered: [String] { lock.withLock { steers } }
+    /// Steering words it never got to use, handed back once.
+    var leftover: [String] = []
+    func steer(_ words: String) -> Bool { lock.withLock { guard takesSteers else { return false }; steers.append(words); return true } }
+    func unusedSteers() -> [String] { lock.withLock { defer { leftover = [] }; return leftover } }
+
     func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
         lock.withLock { inputs.append(text) }
         if delay > .zero {

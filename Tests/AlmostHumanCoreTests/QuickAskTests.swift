@@ -104,9 +104,13 @@ func askingToSeeItDraws(_ s: String) { #expect(DrawAsk.allowed(s, drewBefore: fa
 }
 
 @Test func theHearingTestPicksTheWayWithFewestWrongWords() {
-    let r = [HearingReading(place: "your desk", cleanup: true, said: "close safari", heard: "low safari", heardWithHints: "close safari", loudness: -30),
+    let r = [HearingReading(place: "your desk", cleanup: true, said: "close safari", heard: "low safari", heardWithHints: "low safari", loudness: -30),
              HearingReading(place: "your desk", cleanup: false, said: "close safari", heard: "close safari", heardWithHints: "close safari", loudness: -24)]
     #expect(HearingReport.best(r)?.cleanup == false)
     #expect(HearingTest.describe(HearingReport.lines(r)).count == 2)
+    // A tie keeps what she has now.
+    let tie = [HearingReading(place: "your desk", cleanup: true, said: "a b", heard: "a b", heardWithHints: "a b", loudness: -30),
+               HearingReading(place: "your desk", cleanup: false, said: "a b", heard: "a b", heardWithHints: "a b", loudness: -30)]
+    for _ in 0..<5 { #expect(HearingReport.best(tie)! == (true, false)) }
     #expect(abs(HearingReport.loudness([Float](repeating: 0.1, count: 3200)) + 20) < 0.01)
 }

@@ -12,10 +12,17 @@ public protocol Brain: Sendable {
     func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome
     /// The owner cut in while she was saying this.
     func cutIn(during saying: String)
+    /// The owner said this while she was working: she takes it in at her next step, without starting again.
+    /// False when this brain can't take words mid-task: they are then kept for the next request.
+    func steer(_ words: String) -> Bool
+    /// Steering words she never got to take in, because the work had finished: they become the next request.
+    func unusedSteers() -> [String]
 }
 
 extension Brain {
     public func cutIn(during saying: String) {}
+    public func steer(_ words: String) -> Bool { false }
+    public func unusedSteers() -> [String] { [] }
 }
 
 /// What the second mic hears goes nowhere until she is listening for a cut-in: it is opened early.
@@ -130,6 +137,7 @@ public final class TurnCoordinator: ObservableObject {
     }
 
     public func dismiss() {
+        workListen?.cancel(); workListen = nil
         session += 1; turnID += 1
         afterSilence = nil
         current?.cancel(); current = nil
@@ -175,6 +183,7 @@ public final class TurnCoordinator: ObservableObject {
 
     /// Stops whatever Almost Human is saying or doing, keeps the bubble, and listens again.
     public func stopTalking() async {
+        workListen?.cancel(); workListen = nil
         turnID += 1
         current?.cancel(); current = nil
         await speech.stop()
@@ -197,6 +206,8 @@ public final class TurnCoordinator: ObservableObject {
     /// Asks a yes/no question out loud and listens once for the answer. nil when the answer wasn't a clear
     /// yes or no (silence, or something else): the card on screen still decides.
     public func ask(_ question: String) async -> Bool? {
+        asking = true
+        defer { asking = false }
         stopMic()
         _ = await earWork?.value
         let t = turnID
@@ -411,6 +422,7 @@ public final class TurnCoordinator: ObservableObject {
         turnID += 1
         openEar()
         let s = session, brain = self.brain, t = turnID
+        listenWhileWorking(turn: t)
         current = Task { [weak self] in
             let (events, cont) = AsyncStream.makeStream(of: TurnEvent.self)
             let work = Task { () -> TurnOutcome in
@@ -429,6 +441,7 @@ public final class TurnCoordinator: ObservableObject {
             } onCancel: {
                 work.cancel()
             }
+            if let self, t == self.turnID { self.workListen?.cancel(); self.workListen = nil }
             guard let self, s == self.session, t == self.turnID, !Task.isCancelled else { return }
             if outcome.status != .completed {
                 self.reply = self.reply.isEmpty ? outcome.finalText : self.reply + " " + outcome.finalText
@@ -436,7 +449,86 @@ public final class TurnCoordinator: ObservableObject {
             }
             let cut = await self.finishSpeaking()
             guard s == self.session, t == self.turnID, !Task.isCancelled else { return }
+            // Said while she worked but too late for her to take in: it is the next request.
+            let left = self.heldForLater + self.brain.unusedSteers()
+            self.heldForLater = []
+            if cut == .carryOn, !left.isEmpty { self.handle(text: left.joined(separator: ". ")); return }
             await self.carryOn(after: cut)
+        }
+    }
+
+    // MARK: being heard while she works (owner's "start", 2026-12-16: like Skydive)
+
+    private var workListen: Task<Void, Never>?
+    /// A yes/no question is out: its answer is for the question, not steering.
+    private var asking = false
+    /// Words heard while she worked that the brain couldn't take in: the next request.
+    private var heldForLater: [String] = []
+    /// A sure check that it is the owner's voice: false when it can't be told (too short). A "stop" while she works
+    /// cancels the job only on this, so a television saying "wait" can't (BUG-01). nil: `voiceGate` decides.
+    public var ownerConfirmed: (@Sendable ([Float]) async -> Bool)?
+
+    /// While she works, the second mic listens. The owner's own words steer the task she is on, "stop" stops it, and
+    /// other voices, noise and filler are let go while she keeps working. Nothing heard here starts a new request
+    /// while she is still working.
+    private func listenWhileWorking(turn t: Int) {
+        workListen?.cancel(); workListen = nil
+        heldForLater = []
+        guard ear != nil, mayInterrupt() else { return }
+        let (stream, cont) = AsyncStream.makeStream(of: [Float].self)
+        workListen = Task { [weak self] in
+            guard let self, await self.earWork?.value == true, t == self.turnID, !Task.isCancelled else { return }
+            self.feed.listen(cont)
+            var detector = CutInDetector(), samples: [Float] = [], hearing = false, forNothing = 0, duringQuestion = false
+            await withTaskCancellationHandler {
+                listening: for await chunk in stream {
+                    guard t == self.turnID, !Task.isCancelled else { break }
+                    samples += chunk
+                    // Until someone speaks, keep only the last second: the start of their first word.
+                    if !hearing, samples.count > 16_000 { samples.removeFirst(samples.count - 16_000) }
+                    switch detector.feed(chunk) {
+                    case .speechStarted?:
+                        hearing = true
+                        duringQuestion = self.asking
+                    case .utteranceEnded?:
+                        let heard = samples
+                        samples = []; hearing = false
+                        // The answer to her question is the question's, not steering.
+                        if duringQuestion || self.asking { duringQuestion = false; continue listening }
+                        let gate = self.voiceGate
+                        async let mine: Bool = gate?(heard) ?? true
+                        let text = (try? await self.transcriber.transcribe(heard)) ?? ""
+                        let isOwner = await mine
+                        guard t == self.turnID, !Task.isCancelled else { break listening }
+                        // Her own voice coming back through the speakers is not the owner.
+                        let what = Interruption.read(text, saying: await self.speech.saying)
+                        if what == .carryOn || !isOwner {
+                            NSLog("[almost-human] heard while working: %@, carrying on", isOwner ? "nothing for her" : "another voice")
+                            // A room that keeps sounding like speech is left alone for the rest of this task.
+                            forNothing += 1
+                            if forNothing >= 5 { NSLog("[almost-human] too noisy to listen while working"); break listening }
+                            detector = CutInDetector(strictness: 1 + 0.3 * Float(forNothing))
+                            continue listening
+                        }
+                        if what == .stop {
+                            if let sure = self.ownerConfirmed, !(await sure(heard)) {
+                                NSLog("[almost-human] heard while working: a stop too short to be sure it was you, carrying on")
+                                continue listening
+                            }
+                            guard t == self.turnID, !Task.isCancelled else { break listening }
+                            NSLog("[almost-human] heard while working: stop")
+                            await self.stopTalking()
+                            break listening
+                        }
+                        NSLog("[almost-human] heard while working: %d chars, steering", text.count)
+                        self.heard += (self.heard.isEmpty ? "" : " · ") + text
+                        if !self.brain.steer(text) { self.heldForLater.append(text) }
+                        detector = CutInDetector()
+                    default:
+                        break
+                    }
+                }
+            } onCancel: { cont.finish() }
         }
     }
 

@@ -196,6 +196,7 @@ final class AppModel: ObservableObject {
         }
         if voicePrint != nil { Task { [voiceID] in try? await voiceID.prepare() } }
         coordinator.voiceGate = { [weak self] samples in await self?.isOwnerVoice(samples) ?? true }
+        coordinator.ownerConfirmed = { [weak self] samples in await self?.isOwnerVoice(samples, mustCheck: true) ?? false }
         // Her ears close after 30 s with nothing from the owner, or three other voices in a row, when she can still be
         // woken by her name (owner's OK, 2026-12-15). Without the wake word she listens until Right Shift, as before.
         coordinator.restAfter = { [weak self] in self?.config.voice.wakeWord == true ? 30 : nil }
@@ -1494,11 +1495,12 @@ final class AppModel: ObservableObject {
     /// so a problem here can never make her deaf. Logs only the distance, never words.
     private var turnedAway: [Date] = []
 
-    private func isOwnerVoice(_ samples: [Float]) async -> Bool {
+    /// `mustCheck`: a voice too short to judge counts as not the owner (a "stop" that would end a job; 2026-12-16).
+    private func isOwnerVoice(_ samples: [Float], mustCheck: Bool = false) async -> Bool {
         guard config.voice.onlyMyVoice, let print = voicePrint, !teachingVoice else { return true }
         let speech = samples.trimmedToSpeech()
-        guard VoiceCheck.applies(seconds: Double(speech.count) / 16_000, answeringHer: false) else { return true }
-        guard let e = try? await voiceID.embedding(speech) else { return true }
+        guard VoiceCheck.applies(seconds: Double(speech.count) / 16_000, answeringHer: false) else { return !mustCheck }
+        guard let e = try? await voiceID.embedding(speech) else { return !mustCheck }
         let d = print.distance(to: e)
         // Sound playing beside the owner (reels, music) blurs their voice, so a try that is turned away is
         // followed by a more patient look: the owner is clearly trying to talk (owner, 2026-12-12).

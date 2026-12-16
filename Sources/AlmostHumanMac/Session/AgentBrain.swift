@@ -82,6 +82,22 @@ public final class AgentBrain: Brain, @unchecked Sendable {
 
     public func note(_ line: String) { lock.withLock { notes = (notes + [line]).suffix(4) } }
 
+    /// Words the owner said while she worked, waiting for her next step; `working` while a request is being worked on.
+    private var steerInbox: [String] = []
+    private var working = false
+
+    public func steer(_ words: String) -> Bool {
+        lock.withLock {
+            guard working else { return false }
+            steerInbox.append(words)
+            return true
+        }
+    }
+
+    private func takeSteers() -> [String] { lock.withLock { defer { steerInbox = [] }; return steerInbox } }
+
+    public func unusedSteers() -> [String] { lock.withLock { defer { steerInbox = [] }; return steerInbox } }
+
     public func reply(to text: String, image: ImageData?, onEvent: @escaping @Sendable (TurnEvent) -> Void) async -> TurnOutcome {
         // Noise the ears turned into words: nothing said, nothing kept, and a question she asked still waits.
         if Overheard.isNoise(text) {
@@ -89,6 +105,9 @@ public final class AgentBrain: Brain, @unchecked Sendable {
             return TurnOutcome(messages: [], finalText: "", status: .completed)
         }
         let pending: String? = lock.withLock { defer { lastQuestion = nil }; return lastQuestion }
+        // Words from an earlier request are never taken in again.
+        lock.withLock { steerInbox = []; working = true }
+        defer { lock.withLock { working = false } }
         if let line = await lock.withLock({ intercept })?(text) {
             lock.withLock {
                 lastQuestion = Self.question(in: line)
@@ -128,10 +147,14 @@ public final class AgentBrain: Brain, @unchecked Sendable {
         let memory = self.memory
         let gate = Overheard(onEvent)
         var out = await loop.run(system: system, history: past, user: user, turn: n,
-                                 sendsAsk: { await memory?.sendsMustAsk(turn: n) ?? false }, onEvent: gate.pass)
+                                 sendsAsk: { await memory?.sendsMustAsk(turn: n) ?? false },
+                                 steers: { [weak self] in self?.takeSteers() ?? [] }, onEvent: gate.pass)
         gate.finish()
+        let didWork = out.messages.contains { $0.role == .tool }
+        // Work done and then something heard that wasn't for her: the work stays, nothing more is said.
+        if didWork, gate.swallowed || Overheard.isMarker(out.finalText) { out.finalText = "" }
         // Talk in the room that wasn't meant for her: nothing said, nothing kept, nothing learned.
-        if gate.swallowed || Overheard.isMarker(out.finalText) {
+        else if gate.swallowed || Overheard.isMarker(out.finalText) {
             // Not meant for her: her question still waits for its answer.
             lock.withLock { lastQuestion = pending }
             onEvent(.notice("overheard, ignored"))
